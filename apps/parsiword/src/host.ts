@@ -1,5 +1,6 @@
 import { isTauri, invoke } from '@tauri-apps/api/core';
-import { configureHost } from '@parsiword/core/host';
+import { DocumentLibrary } from './document-library';
+import { configureHost, editorHost, newDocumentId } from '@parsiword/core/host';
 import { ParsiWordError } from '@parsiword/core/errors';
 import { openMarkdown, saveNativeBytes } from './files';
 import { loadDraft, persistDraft } from './drafts';
@@ -27,3 +28,23 @@ configureHost({
     },
   } : {}),
 });
+
+// Finish recovery before mounting the editor, so starter text never overwrites a recovered document.
+export const hostReady = (async () => {
+  try {
+    const library = await DocumentLibrary.open(indexedDB, localStorage);
+    const active = await library.active();
+    const current = editorHost();
+    configureHost({ ...current,
+      initial: active ? { docId: active.docId, markdown: active.markdown, settings: active.settings, dirty: false } : current.initial,
+      localDocuments: () => library.list(),
+      persistDraft: draft => library.save({ ...draft, docId: draft.docId ?? newDocumentId() }),
+    });
+  } catch {
+    // Legacy synchronous persistence remains available when IndexedDB is unavailable.
+    // An unreadable journal is retained and writes are blocked to avoid losing recovery data.
+    let journal = true;
+    try { journal = !!localStorage.getItem('parsiword-document-journal-v1'); } catch { /* Report persistence failure in editor. */ }
+    if (journal) configureHost({ ...editorHost(), persistDraft: () => { throw new Error('Document recovery required'); } });
+  }
+})();

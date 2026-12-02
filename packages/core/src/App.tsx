@@ -1,10 +1,11 @@
 import { useLocale } from './locale';
 import { createPortal } from 'react-dom';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { editorHost, type DocumentComparison, type EditorHost, type DocumentViewMode, type OpenedMarkdown } from './host';
+import { editorHost, newDocumentId, type DocumentComparison, type EditorHost, type DocumentViewMode, type OpenedMarkdown } from './host';
 import type { Editor } from '@tiptap/react';
 import { DraftShelf, readArchivedDrafts, writeArchivedDrafts, type ArchivedDraft } from './DraftShelf';
 import { ConnectorDialog } from './ConnectorDialog';
+import { LocalDocuments } from './LocalDocuments';
 import { NotebookDialog } from './NotebookDialog';
 import { InkPad } from './InkPad';
 import { ReaderAppearanceControl, loadReaderAppearance } from './ReaderAppearance';
@@ -57,6 +58,8 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
   const elementId = (id: string) => instanceId ? `${id}-${instanceId}` : id;
   const displayTheme = useDisplayTheme(platform.kind);
   const [initial] = useState(() => platform.initial ?? { markdown: defaultDocument, settings: { ...defaultSettings, title: locale === 'en' ? 'My note' : defaultSettings.title } });
+  const [docId, setDocId] = useState(() => ('docId' in initial ? initial.docId : undefined) ?? newDocumentId());
+  const activeDocId = useRef(docId);
   const [session] = useState(() => new DocumentSession(initial.markdown, initial.settings));
   const { markdown, settings, composing } = useSyncExternalStore(session.subscribe, session.getSnapshot);
   useLayoutEffect(() => {
@@ -110,7 +113,7 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
   const [saved, setSaved] = useState(!platform.initial?.dirty);
   const [storageError, setStorageError] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
-  const [previous, setPrevious] = useState<{ markdown: string; title: string; file: OpenedMarkdown | null; disk: string | null } | null>(null);
+  const [previous, setPrevious] = useState<{ markdown: string; title: string; file: OpenedMarkdown | null; disk: string | null; docId: string; settings: ExportSettings } | null>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const preview = useRef<HTMLDivElement>(null);
   const findInReading = useRef<HTMLButtonElement>(null);
@@ -275,16 +278,18 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
     if (platform.kind === 'vscode') return;
     setSaved(false);
     const timer = setTimeout(() => {
-      try { platform.persistDraft?.({ markdown, settings }); setSaved(true); setStorageError(false); }
-      catch { setStorageError(true); }
+      void (async () => {
+        try { await platform.persistDraft?.({ docId, sourceName: currentFile.current?.sourceName, markdown, settings }); if (activeDocId.current === docId && session.getSnapshot().markdown === markdown && session.getSnapshot().settings === settings) { setSaved(true); setStorageError(false); } }
+        catch { setStorageError(true); }
+      })();
     }, 500);
     return () => clearTimeout(timer);
-  }, [markdown, settings, platform]);
+  }, [markdown, settings, platform, docId, session]);
   useEffect(() => {
     if (!platform.persistDraft || platform.kind === 'vscode') return;
     const flush = () => {
       const { markdown, settings } = session.snapshot();
-      try { platform.persistDraft?.({ markdown, settings }); }
+      try { void Promise.resolve(platform.persistDraft?.({ docId: activeDocId.current, sourceName: currentFile.current?.sourceName, markdown, settings })).catch(() => setStorageError(true)); }
       catch { /* The regular autosave state reports storage errors while visible. */ }
     };
     const onVisibility = () => { if (document.hidden) flush(); };
@@ -376,7 +381,8 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
 
   const rememberCurrent = useCallback(() => {
     const { markdown, settings } = session.snapshot();
-    setPrevious({ markdown, title: settings.title, file: currentFile.current, disk: diskText });
+    setPrevious({ markdown, title: settings.title, file: currentFile.current, disk: diskText, docId: activeDocId.current, settings });
+    try { void Promise.resolve(platform.persistDraft?.({ docId: activeDocId.current, sourceName: currentFile.current?.sourceName, markdown, settings })).catch(() => setStorageError(true)); } catch { setStorageError(true); }
     if (platform.kind !== 'vscode' && markdown !== defaultDocument && (markdown || currentFile.current || settings.title !== initial.settings.title)) {
       const next = archive.current.filter(draft => draft.title !== settings.title || draft.markdown !== markdown);
       const timestamp = Date.now();
@@ -388,7 +394,10 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
     if (session.getSnapshot().composing) return;
     rememberCurrent();
     documentIdentity.current = Symbol();
+    activeDocId.current = file.docId ?? newDocumentId();
+    setDocId(activeDocId.current);
     session.replace(file.text);
+    if (file.settings) for (const key of Object.keys(file.settings) as (keyof ExportSettings)[]) session.update(key, file.settings[key]);
     setInactiveSource(file.text);
     setPreviewMarkdown(file.text);
     update('title', file.name);
@@ -449,6 +458,8 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
     if (session.getSnapshot().composing) return;
     rememberCurrent();
     documentIdentity.current = Symbol();
+    activeDocId.current = newDocumentId();
+    setDocId(activeDocId.current);
     currentFile.current = null;
     setSourceFile(null);
     setDiskText(null);
@@ -465,8 +476,10 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
     if (previous === null || session.getSnapshot().composing) return;
     rememberCurrent();
     documentIdentity.current = Symbol();
+    activeDocId.current = previous.docId;
+    setDocId(previous.docId);
     session.replace(previous.markdown);
-    update('title', previous.title);
+    for (const key of Object.keys(previous.settings) as (keyof ExportSettings)[]) session.update(key, previous.settings[key]);
     setInactiveSource(previous.markdown);
     setPreviewMarkdown(previous.markdown);
     currentFile.current = previous.file;
@@ -547,6 +560,7 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
           <section className="document-panel" aria-label={t("ویرایش سند")}>
             {controlsTarget ? createPortal(documentHeading, controlsTarget) : documentHeading}
             {!embedded && platform.kind !== 'vscode' && <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+              {platform.localDocuments && <LocalDocuments currentDocId={docId} list={platform.localDocuments} onOpen={file => openDocument(file, false)} />}
               {archived.length > 0 && <DraftShelf drafts={archived} onOpen={draft => openDocument({ name: draft.title, text: draft.markdown }, false)}
                 onRemove={draft => storeArchive(archive.current.filter(item => item.id !== draft.id))} />}
               {platform.openNotebook && <NotebookDialog pick={platform.openNotebook} onOpen={file => openDocument(file, true)} />}
@@ -610,7 +624,7 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
                 }
                 return setMarkdown(next, 'toolbar');
               }} />}
-              {reading && !oversized && <ReaderOutline key={sourceFile?.sourceName ?? settings.title} markdown={markdown} preview={preview} fileName={sourceFile?.sourceName} />}
+              {reading && !oversized && <ReaderOutline key={sourceFile?.sourceName ?? settings.title} markdown={markdown} preview={preview} fileName={sourceFile?.sourceName} docId={docId} />}
               {reading && !oversized && !platform.readOnly && /\[[ xX]\]/.test(markdown) && <ReaderTasks markdown={markdown} onToggle={(expected, offset, marker, checked) => {
                 const state = session.getSnapshot();
                 if (state.composing || state.markdown !== expected || expected[offset] !== marker || !richSource.current || !richEditor) return;

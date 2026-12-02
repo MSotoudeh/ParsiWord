@@ -1,4 +1,4 @@
-import './host';
+import { hostReady } from './host';
 import '@parsiword/core/styles.css';
 import React from "react";
 import ReactDOM from "react-dom/client";
@@ -16,8 +16,8 @@ if (import.meta.env.PROD && !isTauri() && 'serviceWorker' in navigator && window
   else window.addEventListener('load', register, { once: true });
 }
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+void hostReady.then(() => ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <LocaleProvider><EditorApp /></LocaleProvider>
   </React.StrictMode>,
-);
+));

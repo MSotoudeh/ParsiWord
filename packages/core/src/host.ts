@@ -4,6 +4,8 @@ import type { AppearanceSettings } from './appearance';
 export type OpenedMarkdown = {
   name: string;
   text: string;
+  docId?: string;
+  settings?: ExportSettings;
   sourceName?: string;
   startEditing?: boolean;
   saveOriginal?: (markdown: string) => Promise<'saved' | 'conflict'>;
@@ -38,12 +40,13 @@ export interface EditorHost {
   subscribeIncomingFile?: (listener: (file: OpenedMarkdown) => void, onError: () => void) => () => void;
   /** Follow a preview link using this document's host, outside the editor webview. */
   openLink?: (href: string) => Promise<void>;
-  initial?: { markdown: string; settings: ExportSettings; dirty: boolean; viewMode?: DocumentViewMode; recovery?: 'oversize' };
+  localDocuments?: () => Promise<{ docId: string; markdown: string; settings: ExportSettings; sourceName?: string; updatedAt: number }[]>;
+  initial?: { docId?: string; markdown: string; settings: ExportSettings; dirty: boolean; viewMode?: DocumentViewMode; recovery?: 'oversize' };
   documentChanged?: (markdown: string) => void;
   compositionChanged?: (composing: boolean) => void;
   subscribeDocument?: (listener: (snapshot: DocumentSnapshot) => void) => () => void;
   settingsChanged?: (settings: ExportSettings) => void;
-  persistDraft?: (draft: { markdown: string; settings: ExportSettings }) => void;
+  persistDraft?: (draft: { docId?: string; sourceName?: string; markdown: string; settings: ExportSettings }) => void | Promise<void>;
   command?: (command: HostCommand) => void;
   locale?: 'fa' | 'en';
   localeChanged?: (locale: 'fa' | 'en') => void;
@@ -59,3 +62,12 @@ export interface EditorHost {
 let host: EditorHost = { kind: 'web', version: '0.4.7' };
 export function configureHost(next: EditorHost): void { host = next; }
 export function editorHost(): EditorHost { return host; }
+
+/** WebView versions before crypto.randomUUID still provide secure random bytes. */
+export function newDocumentId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}

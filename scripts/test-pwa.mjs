@@ -25,7 +25,7 @@ const address = server.address();
 const base = `http://127.0.0.1:${address.port}/ParsiWord/`;
 let browser;
 try {
-  browser = await chromium.launch(process.platform === 'win32' ? { channel: 'chrome' } : {});
+  browser = await chromium.launch(process.env.PW_CHROME_EXECUTABLE ? { executablePath: process.env.PW_CHROME_EXECUTABLE } : process.platform === 'win32' ? { channel: 'chrome' } : {});
   const context = await browser.newContext({ serviceWorkers: 'allow' });
   const page = await context.newPage();
   await page.goto(base);
@@ -47,7 +47,7 @@ try {
     return Boolean(await cache.match(url));
   }, optional)).toBe(true);
   await page.locator('.markdown-editor').fill('# OFFLINE_DRAFT_PERSISTS');
-  await page.waitForFunction(() => localStorage.getItem('parsiword-draft-v1')?.includes('OFFLINE_DRAFT_PERSISTS'));
+  await expect(page.locator('.editor-status')).toContainText('ذخیره شد');
   await context.setOffline(true);
   assert.equal(await page.evaluate(async url => (await fetch(url)).ok, optional), true);
   await page.reload();

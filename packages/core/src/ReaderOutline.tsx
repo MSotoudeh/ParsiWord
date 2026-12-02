@@ -14,7 +14,7 @@ function headingText(node: PhrasingContent): string {
   return 'value' in node ? node.value : '';
 }
 
-export function ReaderOutline({ markdown, preview, fileName }: { markdown: string; preview: RefObject<HTMLDivElement | null>; fileName?: string }) {
+export function ReaderOutline({ markdown, preview, fileName, docId }: { markdown: string; preview: RefObject<HTMLDivElement | null>; fileName?: string; docId?: string }) {
   const { locale, dir } = useLocale();
   const fa = locale === 'fa';
   const [open, setOpen] = useState(false);
@@ -23,11 +23,12 @@ export function ReaderOutline({ markdown, preview, fileName }: { markdown: strin
   const [progress, setProgress] = useState(0);
   const [active, setActive] = useState<string>();
   const storageKey = useMemo(() => {
+    if (docId) return `parsiword-reading:document:${docId}`;
     if (!fileName) return null;
     let hash = 2166136261;
     for (let index = 0; index < markdown.length; index++) hash = Math.imul(hash ^ markdown.charCodeAt(index), 16777619);
     return `parsiword-reading:${fileName}:${markdown.length}:${hash >>> 0}`;
-  }, [fileName, markdown]);
+  }, [docId, fileName, markdown]);
   useEffect(() => {
     const panel = preview.current;
     if (!panel) return;

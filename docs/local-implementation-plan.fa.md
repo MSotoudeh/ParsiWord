@@ -323,3 +323,7 @@ git diff --check
 - [ChatGPT custom MCP](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)، [Claude custom connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)
 
 سیاست حساب‌های چت، مشخصات Galaxy و API کتابخانه‌ها هنگام اجرای مرحله با مستندات همان روز بازبینی شوند؛ این سند دسترس‌پذیری آیندهٔ یک قابلیت روی هر حساب یا مدل را تضمین نمی‌کند.
+
+## ۹. گزارش اجرای جاری
+
+[گزارش اجرای محلی](local-implementation-progress.fa.md) وضعیت واقعی کارها، آزمون‌ها و محدودیت‌ها را ثبت می‌کند. وجود زیرساخت اولیه به معنی بسته‌شدن همهٔ ردیف‌های آن مرحله نیست.
