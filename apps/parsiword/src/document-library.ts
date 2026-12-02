@@ -1,18 +1,25 @@
+import { newDocumentId } from '@parsiword/core/host';
 import { normalizeSettings, isExportSettings, type ExportSettings } from '@parsiword/core/document';
 
 export type LocalDocument = {
   schema: 1; docId: string; markdown: string; settings: ExportSettings;
-  sourceName?: string; revision: number; updatedAt: number;
+  sourceName?: string; sourceId?: string; diskText?: string; favorite?: boolean; openedAt?: number; openCount?: number; revision: number; updatedAt: number;
 };
-export type DraftInput = { docId: string; markdown: string; settings: ExportSettings; sourceName?: string };
+export type DraftInput = { docId: string; markdown: string; settings: ExportSettings; sourceName?: string; sourceId?: string; diskText?: string };
 const journalKey = 'parsiword-document-journal-v1';
+export type SourceBinding = { sourceId: string; docId: string; kind: 'web' | 'android'; locator: unknown };
 const legacyKey = 'parsiword-draft-v1';
 function valid(value: unknown): value is LocalDocument {
   const item = value as LocalDocument | null;
   return !!item && item.schema === 1 && typeof item.docId === 'string' && !!item.docId
     && typeof item.markdown === 'string' && isExportSettings(item.settings) && Number.isInteger(item.revision)
     && item.revision >= 1 && Number.isFinite(item.updatedAt)
-    && (item.sourceName === undefined || typeof item.sourceName === 'string');
+    && (item.sourceName === undefined || typeof item.sourceName === 'string')
+    && (item.sourceId === undefined || typeof item.sourceId === 'string')
+    && (item.diskText === undefined || typeof item.diskText === 'string')
+    && (item.favorite === undefined || typeof item.favorite === 'boolean')
+    && (item.openedAt === undefined || Number.isFinite(item.openedAt))
+    && (item.openCount === undefined || Number.isInteger(item.openCount) && item.openCount >= 0);
 }
 function completed(tx: IDBTransaction) {
   return new Promise<void>((resolve, reject) => {
@@ -26,19 +33,25 @@ function result<T>(request: IDBRequest<T>): Promise<T> {
 
 /** IndexedDB transactions are the authority; the synchronous journal protects pagehide writes. */
 export class DocumentLibrary {
+  private sources = new Map<string, SourceBinding>();
+  private bindingQueue = Promise.resolve();
   private queue = Promise.resolve();
   private constructor(private db: IDBDatabase, private storage: Storage) {}
   static async open(factory: IDBFactory, storage: Storage, name = 'parsiword-documents') {
-    const request = factory.open(name, 1);
+    const request = factory.open(name, 2);
     request.onupgradeneeded = () => {
-      request.result.createObjectStore('documents', { keyPath: 'docId' });
-      request.result.createObjectStore('meta');
+      const db = request.result;
+      if (!db.objectStoreNames.contains('documents')) db.createObjectStore('documents', { keyPath: 'docId' });
+      if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta');
+      if (!db.objectStoreNames.contains('sources')) db.createObjectStore('sources', { keyPath: 'sourceId' });
     };
     const db = await result(request);
     db.onversionchange = () => db.close();
     const library = new DocumentLibrary(db, storage);
     try {
       await library.migrate();
+      const bindings = await result(db.transaction('sources').objectStore('sources').getAll()) as SourceBinding[];
+      bindings.filter(binding => binding && typeof binding.sourceId === 'string' && typeof binding.docId === 'string' && (binding.kind === 'web' || binding.kind === 'android')).forEach(binding => library.sources.set(binding.sourceId, binding));
       const raw = storage.getItem(journalKey);
       if (raw) {
         // Do not discard an unreadable journal or overwrite it with starter content.
@@ -80,7 +93,42 @@ export class DocumentLibrary {
   async list(): Promise<LocalDocument[]> {
     await this.queue;
     const records: unknown[] = await result(this.db.transaction('documents').objectStore('documents').getAll());
-    return records.filter(valid).sort((a, b) => b.updatedAt - a.updatedAt);
+    return records.filter(valid).sort((a, b) => Number(!!b.favorite) - Number(!!a.favorite) || (b.openedAt ?? b.updatedAt) - (a.openedAt ?? a.updatedAt));
+  }
+  source(id: string) { return this.sources.get(id); }
+  async document(id: string): Promise<LocalDocument | undefined> {
+    await this.queue;
+    const record = await result(this.db.transaction('documents').objectStore('documents').get(id));
+    return valid(record) ? record : undefined;
+  }
+  bindSource(kind: SourceBinding['kind'], locator: unknown, same: (previous: unknown) => Promise<boolean>): Promise<SourceBinding> {
+    const task = this.bindingQueue.catch(() => undefined).then(() => this.registerSource(kind, locator, same));
+    this.bindingQueue = task.then(() => undefined, () => undefined);
+    return task;
+  }
+  private async registerSource(kind: SourceBinding['kind'], locator: unknown, same: (previous: unknown) => Promise<boolean>): Promise<SourceBinding> {
+    for (const binding of this.sources.values()) if (binding.kind === kind && await same(binding.locator)) return binding;
+    const binding: SourceBinding = { sourceId: newDocumentId(), docId: newDocumentId(), kind, locator };
+    const tx = this.db.transaction('sources', 'readwrite');
+    const done = completed(tx);
+    try { tx.objectStore('sources').put(binding); } catch (error) { tx.abort(); await done.catch(() => undefined); throw error; }
+    await done;
+    this.sources.set(binding.sourceId, binding);
+    return binding;
+  }
+  setFavorite(id: string, value: boolean) { return this.metadata(id, previous => ({ ...previous, favorite: value })); }
+  markOpened(id: string) { return this.metadata(id, previous => ({ ...previous, openedAt: Date.now(), openCount: (previous.openCount ?? 0) + 1 })); }
+  private metadata(id: string, update: (previous: LocalDocument) => LocalDocument): Promise<void> {
+    const task = this.queue.catch(() => undefined).then(async () => {
+      const tx = this.db.transaction('documents', 'readwrite');
+      const done = completed(tx);
+      const store = tx.objectStore('documents');
+      const get = store.get(id);
+      get.onsuccess = () => { if (valid(get.result)) store.put(update(get.result)); };
+      await done;
+    });
+    this.queue = task;
+    return task;
   }
   async active(): Promise<LocalDocument | undefined> {
     const id = await result(this.db.transaction('meta').objectStore('meta').get('active'));
@@ -112,7 +160,7 @@ export class DocumentLibrary {
     const get = store.get(record.docId);
     get.onsuccess = () => {
       const previous: unknown = get.result;
-      store.put({ ...record, sourceName: record.sourceName ?? (valid(previous) ? previous.sourceName : undefined), revision: valid(previous) ? previous.revision + (previous.markdown === record.markdown && JSON.stringify(previous.settings) === JSON.stringify(record.settings) ? 0 : 1) : 1 });
+      store.put({ ...record, favorite: valid(previous) ? previous.favorite : false, openedAt: valid(previous) ? previous.openedAt ?? previous.updatedAt : record.updatedAt, openCount: valid(previous) ? previous.openCount ?? 1 : 1, sourceName: record.sourceName, revision: valid(previous) ? previous.revision + (previous.markdown === record.markdown && JSON.stringify(previous.settings) === JSON.stringify(record.settings) ? 0 : 1) : 1 });
       tx.objectStore('meta').put(record.docId, 'active');
     };
     await done;

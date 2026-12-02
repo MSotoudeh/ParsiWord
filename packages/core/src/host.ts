@@ -8,6 +8,10 @@ export type OpenedMarkdown = {
   docId?: string;
   settings?: ExportSettings;
   sourceName?: string;
+  sourceId?: string;
+  connected?: boolean;
+  diskText?: string;
+  readOriginal?: () => Promise<OpenedMarkdown>;
   startEditing?: boolean;
   saveOriginal?: (markdown: string) => Promise<'saved' | 'conflict'>;
 };
@@ -42,13 +46,19 @@ export interface EditorHost {
   subscribeIncomingFile?: (listener: (file: OpenedMarkdown) => void, onError: () => void) => () => void;
   /** Follow a preview link using this document's host, outside the editor webview. */
   openLink?: (href: string) => Promise<void>;
-  localDocuments?: () => Promise<{ docId: string; markdown: string; settings: ExportSettings; sourceName?: string; updatedAt: number }[]>;
-  initial?: { docId?: string; markdown: string; settings: ExportSettings; dirty: boolean; viewMode?: DocumentViewMode; recovery?: 'oversize' };
+  listFileRecoveries?: () => Promise<{ id: string; name: string; timestamp: number }[]>;
+  openFileRecovery?: (id: string) => Promise<OpenedMarkdown | null>;
+  setDocumentFavorite?: (docId: string, favorite: boolean) => Promise<void>;
+  documentOpened?: (docId: string) => Promise<void>;
+  reconnectSource?: (sourceId: string) => Promise<OpenedMarkdown | null>;
+  localDocuments?: () => Promise<{ docId: string; markdown: string; settings: ExportSettings; sourceName?: string; sourceId?: string; diskText?: string; favorite?: boolean; openedAt?: number; openCount?: number; updatedAt: number }[]>;
+  initial?: { docId?: string; sourceName?: string; sourceId?: string; diskText?: string; markdown: string; settings: ExportSettings; dirty: boolean; viewMode?: DocumentViewMode; recovery?: 'oversize' };
   documentChanged?: (markdown: string) => void;
   compositionChanged?: (composing: boolean) => void;
   subscribeDocument?: (listener: (snapshot: DocumentSnapshot) => void) => () => void;
   settingsChanged?: (settings: ExportSettings) => void;
-  persistDraft?: (draft: { docId?: string; sourceName?: string; markdown: string; settings: ExportSettings }) => void | Promise<void>;
+  preserveDraft?: (draft: { markdown: string; settings: ExportSettings }) => Promise<void>;
+  persistDraft?: (draft: { docId?: string; sourceName?: string; sourceId?: string; diskText?: string; markdown: string; settings: ExportSettings }) => void | Promise<void>;
   command?: (command: HostCommand) => void;
   locale?: 'fa' | 'en';
   localeChanged?: (locale: 'fa' | 'en') => void;

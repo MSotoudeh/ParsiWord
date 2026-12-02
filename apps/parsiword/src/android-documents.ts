@@ -2,11 +2,11 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { NotebookFolder, NotebookFile, OpenedMarkdown } from '@parsiword/core/host';
 import { decodeTextFile, encodeTextFile } from '@parsiword/core/document';
 
-type Payload = { newNote?: boolean; id?: string; name?: string; body?: string };
+type Payload = { newNote?: boolean; id?: string; durable?: boolean; writable?: boolean; name?: string; body?: string };
 
 export const isAndroidHost = () => isTauri() && /Android/i.test(navigator.userAgent);
 
-function documentFrom({ id, name, body, newNote }: Payload): OpenedMarkdown | null {
+function documentFrom({ id, durable, writable, name, body, newNote }: Payload): OpenedMarkdown | null {
   if (newNote) return { name: /^fa/i.test(document.documentElement.lang) ? 'یادداشت سریع' : 'Quick note', text: '', startEditing: true };
   if (!name || body === undefined) return null;
   const { text, encoding } = decodeTextFile(Uint8Array.from(atob(body), char => char.charCodeAt(0)));
@@ -15,7 +15,15 @@ function documentFrom({ id, name, body, newNote }: Payload): OpenedMarkdown | nu
     name: name.replace(/\.(md|markdown|mdown|mkd|txt)$/i, '').slice(0, 90),
     text,
     sourceName: name,
-    saveOriginal: id ? async markdown => {
+    connected: true,
+    sourceId: durable ? id : undefined,
+    diskText: text,
+    readOriginal: id ? async () => {
+      const refreshed = documentFrom(await invoke<Payload>('reopen_android_document', { id }));
+      if (!refreshed) throw new Error('Source missing');
+      return refreshed;
+    } : undefined,
+    saveOriginal: id && writable ? async markdown => {
       const bytes = encodeTextFile(markdown, encoding);
       let binary = '';
       for (let offset = 0; offset < bytes.length; offset += 8192) {
@@ -69,4 +77,17 @@ export async function pickAndroidNotebook(): Promise<NotebookFolder | null> {
     files,
     open: async id => documentFrom(await invoke<Payload>('open_android_notebook_file', { id })),
   };
+}
+
+export async function reopenAndroidDocument(id: string) {
+  return documentFrom(await invoke<Payload>('reopen_android_document', { id }));
+}
+
+export async function listAndroidFileRecoveries() {
+  const { files } = await invoke<{ files: { id: string; name: string; timestamp: number }[] }>('android_file_recoveries');
+  return files;
+}
+export async function openAndroidFileRecovery(id: string) {
+  const file = documentFrom(await invoke<Payload>('open_android_file_recovery', { id }));
+  return file ? { ...file, sourceName: undefined, docId: `file-recovery:${id}` } : null;
 }

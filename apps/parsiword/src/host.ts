@@ -1,10 +1,11 @@
 import { isTauri, invoke } from '@tauri-apps/api/core';
+import { SourceRegistry } from './source-registry';
 import { DocumentLibrary } from './document-library';
 import { configureHost, editorHost, newDocumentId, LlmError, type LlmHttpResponse } from '@parsiword/core/host';
 import { ParsiWordError } from '@parsiword/core/errors';
 import { openMarkdown, saveNativeBytes } from './files';
 import { loadDraft, persistDraft } from './drafts';
-import { isAndroidHost, pickAndroidDocument, pickAndroidNotebook, subscribeAndroidDocuments } from './android-documents';
+import { listAndroidFileRecoveries, openAndroidFileRecovery, isAndroidHost, pickAndroidDocument, pickAndroidNotebook, subscribeAndroidDocuments } from './android-documents';
 import { hasEditableFilePicker, hasNotebookPicker, openEditableFile, openWebNotebook } from './source-files';
 import { version } from '../package.json';
 
@@ -43,10 +44,28 @@ export const hostReady = (async () => {
   try {
     const library = await DocumentLibrary.open(indexedDB, localStorage);
     const active = await library.active();
+    const sources = new SourceRegistry(library);
     const current = editorHost();
+    if (active) await library.markOpened(active.docId);
     configureHost({ ...current,
-      initial: active ? { docId: active.docId, markdown: active.markdown, settings: active.settings, dirty: false } : current.initial,
+      initial: active ? { docId: active.docId, sourceId: active.sourceId, sourceName: active.sourceName, diskText: active.diskText, markdown: active.markdown, settings: active.settings, dirty: false } : current.initial,
+      documentOpened: id => library.markOpened(id),
+      setDocumentFavorite: (id, value) => library.setFavorite(id, value),
+      reconnectSource: id => sources.reconnect(id),
+      ...(!isTauri() && hasEditableFilePicker() ? { openEditableFile: () => openEditableFile((file, handle) => sources.web(file, handle)) } : {}),
+      ...(!isTauri() && hasNotebookPicker() ? { openNotebook: () => openWebNotebook((file, handle) => sources.web(file, handle)) } : {}),
+      ...(isAndroidHost() ? {
+        listFileRecoveries: listAndroidFileRecoveries,
+        openFileRecovery: openAndroidFileRecovery,
+        openMarkdown: async () => sources.android(await pickAndroidDocument()),
+        openNotebook: async () => {
+          const notebook = await pickAndroidNotebook();
+          return notebook ? { ...notebook, open: async (id: string) => sources.android(await notebook.open(id)) } : null;
+        },
+        subscribeIncomingFile: (listener, onError) => subscribeAndroidDocuments(file => { void sources.android(file).then(result => { if (result) listener(result); }).catch(onError); }, onError),
+      } : {}),
       localDocuments: () => library.list(),
+      preserveDraft: draft => library.save({ ...draft, docId: newDocumentId() }),
       persistDraft: draft => library.save({ ...draft, docId: draft.docId ?? newDocumentId() }),
     });
   } catch {

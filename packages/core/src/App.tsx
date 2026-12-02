@@ -4,6 +4,8 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { editorHost, newDocumentId, type DocumentComparison, type EditorHost, type DocumentViewMode, type OpenedMarkdown } from './host';
 import type { Editor } from '@tiptap/react';
 import { DraftShelf, readArchivedDrafts, writeArchivedDrafts, type ArchivedDraft } from './DraftShelf';
+import { FileRecoveries } from './FileRecoveries';
+import { FileConflictDialog, type FileConflict } from './FileConflictDialog';
 import { LlmApiDialog } from './LlmApiDialog';
 import { ConnectorDialog } from './ConnectorDialog';
 import { proposedMarkdown, type AiEditSnapshot } from './ai-edit';
@@ -79,11 +81,16 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
   const [retainHistory, setRetainHistory] = useState(false);
   const [reading, setReading] = useState(false);
   const [readingAppearance, setReadingAppearance] = useState(loadReaderAppearance);
-  const [sourceFile, setSourceFile] = useState<OpenedMarkdown | null>(null);
-  const [diskText, setDiskText] = useState<string | null>(null);
+  const [initialFile] = useState<OpenedMarkdown | null>(() => platform.initial?.sourceName ? { name: initial.settings.title, text: initial.markdown, sourceName: platform.initial.sourceName, sourceId: platform.initial.sourceId, diskText: platform.initial.diskText } : null);
+  const [sourceFile, setSourceFile] = useState<OpenedMarkdown | null>(initialFile);
+  const [fileConflict, setFileConflict] = useState<FileConflict | null>(null);
+  const [sourceBusy, setSourceBusy] = useState(false);
+  const [diskText, setDiskTextState] = useState<string | null>(platform.initial?.diskText ?? null);
+  const diskTextRef = useRef(diskText);
+  const setDiskText = (text: string | null) => { diskTextRef.current = text; setDiskTextState(text); };
   const [diskState, setDiskState] = useState<'idle' | 'saving' | 'conflict' | 'error'>('idle');
   const diskSaving = useRef(false);
-  const currentFile = useRef<OpenedMarkdown | null>(null);
+  const currentFile = useRef<OpenedMarkdown | null>(initialFile);
   const documentIdentity = useRef(Symbol());
   const readOnly = !!platform.readOnly || reading;
   const diff = useMemo(() => comparison ? comparison.side === 'original' ? compareMarkdown(markdown, comparison.other) : compareMarkdown(comparison.other, markdown) : undefined, [markdown, comparison]);
@@ -281,17 +288,17 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
     setSaved(false);
     const timer = setTimeout(() => {
       void (async () => {
-        try { await platform.persistDraft?.({ docId, sourceName: currentFile.current?.sourceName, markdown, settings }); if (activeDocId.current === docId && session.getSnapshot().markdown === markdown && session.getSnapshot().settings === settings) { setSaved(true); setStorageError(false); } }
+        try { await platform.persistDraft?.({ docId, sourceName: currentFile.current?.sourceName, sourceId: currentFile.current?.sourceId, diskText: diskTextRef.current ?? undefined, markdown, settings }); if (activeDocId.current === docId && session.getSnapshot().markdown === markdown && session.getSnapshot().settings === settings) { setSaved(true); setStorageError(false); } }
         catch { setStorageError(true); }
       })();
     }, 500);
     return () => clearTimeout(timer);
-  }, [markdown, settings, platform, docId, session]);
+  }, [markdown, settings, platform, docId, session, diskText, sourceFile]);
   useEffect(() => {
     if (!platform.persistDraft || platform.kind === 'vscode') return;
     const flush = () => {
       const { markdown, settings } = session.snapshot();
-      try { void Promise.resolve(platform.persistDraft?.({ docId: activeDocId.current, sourceName: currentFile.current?.sourceName, markdown, settings })).catch(() => setStorageError(true)); }
+      try { void Promise.resolve(platform.persistDraft?.({ docId: activeDocId.current, sourceName: currentFile.current?.sourceName, sourceId: currentFile.current?.sourceId, diskText: diskTextRef.current ?? undefined, markdown, settings })).catch(() => setStorageError(true)); }
       catch { /* The regular autosave state reports storage errors while visible. */ }
     };
     const onVisibility = () => { if (document.hidden) flush(); };
@@ -384,7 +391,7 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
   const rememberCurrent = useCallback(() => {
     const { markdown, settings } = session.snapshot();
     setPrevious({ markdown, title: settings.title, file: currentFile.current, disk: diskText, docId: activeDocId.current, settings });
-    try { void Promise.resolve(platform.persistDraft?.({ docId: activeDocId.current, sourceName: currentFile.current?.sourceName, markdown, settings })).catch(() => setStorageError(true)); } catch { setStorageError(true); }
+    try { void Promise.resolve(platform.persistDraft?.({ docId: activeDocId.current, sourceName: currentFile.current?.sourceName, sourceId: currentFile.current?.sourceId, diskText: diskTextRef.current ?? undefined, markdown, settings })).catch(() => setStorageError(true)); } catch { setStorageError(true); }
     if (platform.kind !== 'vscode' && markdown !== defaultDocument && (markdown || currentFile.current || settings.title !== initial.settings.title)) {
       const next = archive.current.filter(draft => draft.title !== settings.title || draft.markdown !== markdown);
       const timestamp = Date.now();
@@ -392,12 +399,22 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
     }
   }, [diskText, session, platform.kind, storeArchive, initial.settings.title]);
 
-  const openDocument = useCallback((file: OpenedMarkdown, enterReader: boolean) => {
+  const openDocument = useCallback((file: OpenedMarkdown, enterReader: boolean, replaceCurrent = false) => {
     if (session.getSnapshot().composing) return;
+    if (!replaceCurrent && file.docId === activeDocId.current) {
+      // A picker may return an older persisted draft while the current keystroke
+      // is still inside the autosave debounce. Never replace that live text.
+      const sameBaseline = diskTextRef.current === (file.diskText ?? file.text);
+      currentFile.current = { ...file, connected: sameBaseline, saveOriginal: sameBaseline ? file.saveOriginal : undefined };
+      setSourceFile(currentFile.current);
+      if (!sameBaseline) setDiskState('conflict');
+      return;
+    }
     rememberCurrent();
     documentIdentity.current = Symbol();
     activeDocId.current = file.docId ?? newDocumentId();
     setDocId(activeDocId.current);
+    void platform.documentOpened?.(activeDocId.current).catch(() => setStorageError(true));
     session.replace(file.text);
     if (file.settings) for (const key of Object.keys(file.settings) as (keyof ExportSettings)[]) session.update(key, file.settings[key]);
     setInactiveSource(file.text);
@@ -405,7 +422,7 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
     update('title', file.name);
     currentFile.current = file.sourceName ? file : null;
     setSourceFile(currentFile.current);
-    setDiskText(file.saveOriginal ? file.text : null);
+    setDiskText(file.diskText ?? (file.saveOriginal ? file.text : null));
     setDiskState('idle');
     setSearch(null);
     setReading(enterReader);
@@ -451,6 +468,40 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
       diskSaving.current = false;
     }
   }, [session]);
+
+  const inspectSource = async (reconnect = false) => {
+    const source = currentFile.current;
+    if (!source || sourceBusy || diskSaving.current || session.getSnapshot().composing) return;
+    const identity = documentIdentity.current;
+    setSourceBusy(true);
+    try {
+      const file = reconnect && source.sourceId ? await platform.reconnectSource?.(source.sourceId) : await source.readOriginal?.();
+      if (!file || identity !== documentIdentity.current || source !== currentFile.current) return;
+      const settings = session.getSnapshot().settings;
+      const next = { ...file, settings, name: settings.title, docId: activeDocId.current, sourceId: source.sourceId ?? file.sourceId };
+      if (reconnect && diskTextRef.current === file.text) {
+        currentFile.current = next; setSourceFile(next); setDiskState('idle');
+      } else {
+        const changed = diskTextRef.current !== file.text;
+        currentFile.current = { ...next, connected: !changed, saveOriginal: changed ? undefined : next.saveOriginal }; setSourceFile(currentFile.current); setDiskState(changed ? 'conflict' : 'idle');
+        setFileConflict({ file: next, local: session.getSnapshot().markdown, base: diskTextRef.current, identity });
+      }
+    } catch { setNotice({ error: true, text: locale === 'fa' ? 'دسترسی به فایل برقرار نشد؛ پیش‌نویس محفوظ است. فایل را از انتخابگر دوباره انتخاب کنید.' : 'Could not reconnect to the file. Your draft is preserved. Choose the file again using the picker.' }); }
+    finally { setSourceBusy(false); }
+  };
+  const keepLocalVersion = async (conflict: FileConflict): Promise<boolean> => {
+    if (diskSaving.current || !conflict.file.saveOriginal || documentIdentity.current !== conflict.identity || session.getSnapshot().markdown !== conflict.local || session.getSnapshot().composing) return false;
+    diskSaving.current = true;
+    try {
+      const result = await conflict.file.saveOriginal(conflict.local);
+      if (result !== 'saved') return false;
+      if (documentIdentity.current === conflict.identity) {
+        currentFile.current = conflict.file; setSourceFile(conflict.file); setDiskText(conflict.local); setDiskState('idle'); setFileConflict(null);
+      }
+      return true;
+    } catch { return false; }
+    finally { diskSaving.current = false; }
+  };
 
   const onDirectionChange = useCallback((direction: ExportSettings['direction']) => update('direction', direction), [update]);
   const onTitleChange = useCallback((title: string) => update('title', title), [update]);
@@ -563,6 +614,21 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
       {!embedded && <BrandHeader theme={displayTheme} />}
 
       <main>
+        {fileConflict && <FileConflictDialog conflict={fileConflict} onClose={() => setFileConflict(null)} onKeepLocal={keepLocalVersion}
+          onRefresh={() => { void inspectSource(); }} onUseFile={async () => {
+            const valid = () => documentIdentity.current === fileConflict.identity && session.getSnapshot().markdown === fileConflict.local && !session.getSnapshot().composing;
+            if (!valid()) return false;
+            const settings = { ...session.getSnapshot().settings, title: session.getSnapshot().settings.title + (locale === 'fa' ? ' (پیش‌نویس پیش از بازخوانی)' : ' (Draft before reload)') };
+            try {
+              if (platform.preserveDraft) await platform.preserveDraft({ markdown: fileConflict.local, settings });
+              else {
+                const next = [{ id: newDocumentId(), markdown: fileConflict.local, title: settings.title, timestamp: Date.now() }, ...archive.current].slice(0, 6);
+                writeArchivedDrafts(next); archive.current = next; setArchived(next);
+              }
+            } catch { return false; }
+            if (!valid()) return false;
+            openDocument(fileConflict.file, true, true); setFileConflict(null); return true;
+          }} />}
         {!embedded && platform.kind === 'vscode' && <nav className="host-actions" aria-label="VS Code">
           <Button variant="outline" onClick={() => { selectEditingView('preview'); platform.command?.('source'); }}>{locale === 'fa' ? 'منبع بومی VS Code' : 'VS Code source'}</Button>
           <Button variant="outline" onClick={() => platform.command?.('preview')}>{locale === 'fa' ? 'پیش‌نمایش VS Code' : 'VS Code preview'}</Button>
@@ -580,7 +646,8 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
           <section className="document-panel" aria-label={t("ویرایش سند")}>
             {controlsTarget ? createPortal(documentHeading, controlsTarget) : documentHeading}
             {!embedded && platform.kind !== 'vscode' && <div className="flex flex-wrap items-center gap-2 px-3 py-2">
-              {platform.localDocuments && <LocalDocuments currentDocId={docId} list={platform.localDocuments} onOpen={file => openDocument(file, false)} />}
+              {platform.listFileRecoveries && platform.openFileRecovery && <FileRecoveries list={platform.listFileRecoveries} openFile={platform.openFileRecovery} onOpen={file => openDocument(file, false)} />}
+              {platform.localDocuments && <LocalDocuments favorite={platform.setDocumentFavorite} currentDocId={docId} list={platform.localDocuments} onOpen={file => openDocument(file, false)} />}
               {archived.length > 0 && <DraftShelf drafts={archived} onOpen={draft => openDocument({ name: draft.title, text: draft.markdown }, false)}
                 onRemove={draft => storeArchive(archive.current.filter(item => item.id !== draft.id))} />}
               {platform.openNotebook && <NotebookDialog pick={platform.openNotebook} onOpen={file => openDocument(file, true)} />}
@@ -642,13 +709,15 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
               {reading && !oversized && <Button ref={findInReading} variant="ghost" size="sm" onClick={() => setSearch({ action: 'find', rich: true, sequence: (search?.sequence ?? 0) + 1 })}>{locale === 'fa' ? 'جست‌وجو' : 'Find'}</Button>}
               {sourceFile && <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <bdi className="max-w-full break-all text-sm">{sourceFile.sourceName}</bdi>
-                {sourceFile.saveOriginal && <Button size="sm" disabled={diskState === 'saving' || diskText === markdown} onClick={() => { void saveOriginal(); }}>{locale === 'fa' ? 'ذخیره روی فایل اصلی' : 'Save original'}</Button>}
+                {sourceFile.sourceId && !sourceFile.saveOriginal && platform.reconnectSource && <Button size="sm" variant="outline" disabled={sourceBusy} onClick={() => { void inspectSource(true); }}>{locale === 'fa' ? 'اتصال دوباره به اصل' : 'Reconnect original'}</Button>}
+                {sourceFile.readOriginal && <Button size="sm" variant="outline" disabled={sourceBusy || diskState === 'saving'} onClick={() => { void inspectSource(); }}>{locale === 'fa' ? 'بررسی نسخهٔ فایل' : 'Review file version'}</Button>}
+                {sourceFile.saveOriginal && <Button size="sm" disabled={diskState === 'saving' || diskState === 'conflict' || diskText === markdown} onClick={() => { void saveOriginal(); }}>{locale === 'fa' ? 'ذخیره روی فایل اصلی' : 'Save original'}</Button>}
                 <Button variant="outline" size="sm" disabled={busy} onClick={onExportMarkdown}>{locale === 'fa' ? 'ذخیرهٔ کپی' : 'Save a copy'}</Button>
                 <span className="text-sm text-muted-foreground" role="status">{diskState === 'conflict'
                   ? (locale === 'fa' ? 'فایل در جای دیگری تغییر کرده است.' : 'The original file changed elsewhere.')
                   : diskState === 'error' ? (locale === 'fa' ? 'ذخیرهٔ فایل انجام نشد. یک کپی ذخیره کنید.' : 'Could not save the original. Save a copy to keep your changes.')
                   : diskState === 'saving' ? (locale === 'fa' ? 'در حال نوشتن در فایل…' : 'Writing to file…')
-                  : !sourceFile.saveOriginal ? (locale === 'fa' ? 'پیش‌نویس محلی از فایل ورودی' : 'Local draft from imported file')
+                  : !sourceFile.saveOriginal ? sourceFile.connected ? (locale === 'fa' ? 'فایل فقط خواندنی' : 'Read-only file') : sourceFile.sourceId ? (locale === 'fa' ? 'پیش‌نویس محفوظ؛ اصل نیازمند اتصال دوباره است' : 'Draft preserved; reconnect to check original') : (locale === 'fa' ? 'پیش‌نویس محلی از فایل ورودی' : 'Local draft from imported file')
                   : diskText === markdown ? (locale === 'fa' ? 'در فایل ذخیره شده' : 'Saved to original')
                   : (locale === 'fa' ? 'تغییر ذخیره‌نشده در فایل اصلی' : 'Changes pending in original')}</span>
               </div>}

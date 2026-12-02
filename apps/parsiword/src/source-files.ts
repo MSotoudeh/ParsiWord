@@ -2,7 +2,9 @@ import type { NotebookFolder, OpenedMarkdown } from '@parsiword/core/host';
 import { MAX_TEXT_FILE_BYTES, decodeTextFile, encodeTextFile, sameFileBytes } from '@parsiword/core/document';
 import { ParsiWordError } from '@parsiword/core/errors';
 
-interface EditableFile {
+export interface EditableFile {
+  isSameEntry?: (other: EditableFile) => Promise<boolean>;
+  requestPermission?: (options: { mode: 'readwrite' }) => Promise<string>;
   kind: 'file';
   name: string;
   getFile(): Promise<File>;
@@ -36,7 +38,7 @@ async function fileBytes(handle: EditableFile) {
   return { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
 }
 
-export async function openEditableFile(): Promise<OpenedMarkdown | null> {
+export async function openEditableFile(onHandle?: (file: OpenedMarkdown, handle: EditableFile) => Promise<OpenedMarkdown>): Promise<OpenedMarkdown | null> {
   let handle: EditableFile | undefined;
   try {
     [handle] = await browser.showOpenFilePicker?.({
@@ -47,10 +49,16 @@ export async function openEditableFile(): Promise<OpenedMarkdown | null> {
     throw error;
   }
   if (!handle) return null;
-  return openHandle(handle);
+  const file = await openHandle(handle);
+  return onHandle ? onHandle(file, handle) : file;
 }
 
-async function openHandle(selected: EditableFile) {
+export async function reopenWebFile(selected: EditableFile): Promise<OpenedMarkdown> {
+  const writable = selected.requestPermission ? await selected.requestPermission({ mode: 'readwrite' }) === 'granted' : true;
+  return openHandle(selected, writable);
+}
+
+async function openHandle(selected: EditableFile, writable = true) {
   const { name, bytes } = await fileBytes(selected);
   return bindSourceFile(name, bytes, async () => (await fileBytes(selected)).bytes, async next => {
     const writer = await selected.createWritable();
@@ -61,7 +69,7 @@ async function openHandle(selected: EditableFile) {
       await writer.abort().catch(() => undefined);
       throw error;
     }
-  });
+  }, writable);
 }
 
 export function bindSourceFile(name: string, bytes: Uint8Array, read: () => Promise<Uint8Array>,
@@ -72,6 +80,9 @@ export function bindSourceFile(name: string, bytes: Uint8Array, read: () => Prom
     name: name.replace(/\.(md|markdown|mdown|mkd|txt)$/i, '').slice(0, 90),
     text,
     sourceName: name,
+    connected: true,
+    diskText: text,
+    readOriginal: async () => bindSourceFile(name, await read(), read, write, writable),
     saveOriginal: writable ? async markdown => {
       const latest = await read();
       if (!sameFileBytes(baseline, latest)) return 'conflict';
@@ -90,7 +101,7 @@ export function hasNotebookPicker() {
   return typeof browser.showDirectoryPicker === 'function';
 }
 
-export async function openWebNotebook(): Promise<NotebookFolder | null> {
+export async function openWebNotebook(onHandle?: (file: OpenedMarkdown, handle: EditableFile) => Promise<OpenedMarkdown>): Promise<NotebookFolder | null> {
   let folder: DirectoryHandle | undefined;
   try {
     folder = await browser.showDirectoryPicker?.({ mode: 'readwrite' });
@@ -117,7 +128,9 @@ export async function openWebNotebook(): Promise<NotebookFolder | null> {
     files: [...handles.keys()].map(path => ({ id: path, path })),
     open: async id => {
       const handle = handles.get(id);
-      return handle ? openHandle(handle) : null;
+      if (!handle) return null;
+      const file = await openHandle(handle);
+      return onHandle ? onHandle(file, handle) : file;
     },
   };
 }

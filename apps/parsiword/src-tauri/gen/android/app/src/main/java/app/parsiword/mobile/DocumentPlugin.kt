@@ -2,6 +2,8 @@ package app.parsiword.mobile
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Process
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -18,6 +20,7 @@ import app.tauri.plugin.Plugin
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
+import org.json.JSONObject
 import java.util.concurrent.Executors
 
 @InvokeArg
@@ -33,6 +36,8 @@ class OpenNotebookFileArgs { lateinit var id: String }
 @TauriPlugin
 class DocumentPlugin(private val activity: Activity) : Plugin(activity) {
     private val resolver = activity.contentResolver
+    private val savedSources = activity.getSharedPreferences("document-sources-v1", android.content.Context.MODE_PRIVATE)
+    private var notebookDurable = false
     private val sources = LinkedHashMap<String, Uri>()
     private val notebookFiles = HashMap<String, Pair<Uri, Boolean>>()
     private val io = Executors.newSingleThreadExecutor()
@@ -66,7 +71,7 @@ class DocumentPlugin(private val activity: Activity) : Plugin(activity) {
                 if (flags != 0 && data.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0) {
                     runCatching { resolver.takePersistableUriPermission(uri, flags) }
                 }
-                invoke.resolve(open(uri, flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0))
+                invoke.resolve(open(uri, flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0, persisted(uri)))
             } catch (_: Exception) {
                 invoke.reject("FILE_OPEN_FAILED")
             }
@@ -94,6 +99,11 @@ class DocumentPlugin(private val activity: Activity) : Plugin(activity) {
         }
         io.execute {
             try {
+                val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                if (data.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0) {
+                    runCatching { resolver.takePersistableUriPermission(uri, flags) }
+                }
+                notebookDurable = persisted(uri)
                 val root = DocumentsContract.getTreeDocumentId(uri)
                 val writable = data.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0
                 val name = resolver.query(DocumentsContract.buildDocumentUriUsingTree(uri, root),
@@ -140,7 +150,7 @@ class DocumentPlugin(private val activity: Activity) : Plugin(activity) {
         io.execute {
             try {
                 val (uri, writable) = notebookFiles[invoke.parseArgs(OpenNotebookFileArgs::class.java).id] ?: error("Unknown document")
-                invoke.resolve(open(uri, writable))
+                invoke.resolve(open(uri, writable, notebookDurable))
             } catch (_: Exception) {
                 invoke.reject("FILE_OPEN_FAILED")
             }
@@ -163,7 +173,9 @@ class DocumentPlugin(private val activity: Activity) : Plugin(activity) {
                 val uri = intent.data ?: intent.clipData?.getItemAt(0)?.uri ?: sharedUri(intent)
                 if (uri != null) {
                     require(intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
-                    invoke.resolve(open(uri, false))
+                    val flags = intent.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    if (intent.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0) runCatching { resolver.takePersistableUriPermission(uri, flags) }
+                    invoke.resolve(open(uri, flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0, persisted(uri)))
                 } else {
                     val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
                     invoke.resolve(if (text == null) JSObject() else payload("Shared note.md", text.toByteArray(Charsets.UTF_8)))
@@ -182,7 +194,8 @@ class DocumentPlugin(private val activity: Activity) : Plugin(activity) {
         io.execute {
             try {
                 val args = invoke.parseArgs(SaveDocumentArgs::class.java)
-                val uri = sources[args.id] ?: error("Unknown document")
+                val uri = resolveSource(args.id)
+                require(canWrite(uri))
                 val previous = read(uri)
                 val expected = decode(args.base)
                 val next = decode(args.body)
@@ -195,10 +208,20 @@ class DocumentPlugin(private val activity: Activity) : Plugin(activity) {
                     val recovery = File(activity.filesDir, "save-recovery")
                     check(recovery.isDirectory || recovery.mkdirs())
                     val backup = File(recovery, args.id)
-                    if (!backup.exists()) backup.writeBytes(previous)
+                    val created = !backup.exists()
+                    if (created) {
+                        java.io.FileOutputStream(backup).use { output -> output.write(previous); output.fd.sync() }
+                        val metadata = File(recovery, args.id + ".json")
+                        val temporary = File(recovery, args.id + ".json.tmp")
+                        val record = JSONObject().put("name", displayName(uri)).put("timestamp", System.currentTimeMillis())
+                        java.io.FileOutputStream(temporary).use { output -> output.write(record.toString().toByteArray(Charsets.UTF_8)); output.fd.sync() }
+                        check(temporary.renameTo(metadata))
+                    }
                     check(resolver.openOutputStream(uri, "rwt")?.use { it.write(next); true } == true)
                     check(read(uri).contentEquals(next))
-                    backup.delete()
+                    // A backup from an earlier failed operation remains recoverable,
+                    // even if this later write succeeds with a different baseline.
+                    if (created) { backup.delete(); File(recovery, args.id + ".json").delete() }
                 }
                 invoke.resolve(status("saved"))
             } catch (_: Exception) {
@@ -207,7 +230,65 @@ class DocumentPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    private fun open(uri: Uri, writable: Boolean): JSObject {
+    @Command
+    fun reopen(invoke: Invoke) {
+        io.execute {
+            try {
+                val id = invoke.parseArgs(OpenNotebookFileArgs::class.java).id
+                val uri = resolveSource(id)
+                invoke.resolve(open(uri, canWrite(uri), savedSources.contains(id), id))
+            } catch (_: Exception) { invoke.reject("FILE_OPEN_FAILED") }
+        }
+    }
+
+    @Command
+    fun recoveries(invoke: Invoke) {
+        io.execute {
+            try {
+                val items = JSArray()
+                File(activity.filesDir, "save-recovery").listFiles()?.filter { it.isFile && it.name.matches(Regex("[0-9a-f-]{36}")) }
+                    ?.sortedByDescending { it.lastModified() }?.take(100)?.forEach { file ->
+                        val record = runCatching { JSONObject(File(file.parentFile, file.name + ".json").readText()) }.getOrNull()
+                        items.put(JSObject().apply {
+                            put("id", file.name)
+                            put("name", record?.optString("name", "Recovered note.md") ?: "Recovered note.md")
+                            put("timestamp", record?.optLong("timestamp", file.lastModified()) ?: file.lastModified())
+                        })
+                    }
+                invoke.resolve(JSObject().apply { put("files", items) })
+            } catch (_: Exception) { invoke.reject("FILE_OPEN_FAILED") }
+        }
+    }
+
+    @Command
+    fun openRecovery(invoke: Invoke) {
+        io.execute {
+            try {
+                val id = invoke.parseArgs(OpenNotebookFileArgs::class.java).id
+                require(id.matches(Regex("[0-9a-f-]{36}")))
+                val file = File(File(activity.filesDir, "save-recovery"), id)
+                require(file.length() <= LIMIT)
+                val record = runCatching { JSONObject(File(file.parentFile, id + ".json").readText()) }.getOrNull()
+                invoke.resolve(payload(record?.optString("name", "Recovered note.md") ?: "Recovered note.md", file.readBytes()))
+            } catch (_: Exception) { invoke.reject("FILE_OPEN_FAILED") }
+        }
+    }
+
+    private fun displayName(uri: Uri): String = runCatching {
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull() ?: "Recovered note.md"
+
+    private fun resolveSource(id: String): Uri = sources[id]
+        ?: savedSources.getString(id, null)?.let { Uri.parse(it) } ?: error("Unknown document")
+
+    private fun canWrite(uri: Uri): Boolean = activity.checkUriPermission(uri, Process.myPid(), Process.myUid(),
+        Intent.FLAG_GRANT_WRITE_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
+
+    private fun persisted(uri: Uri): Boolean = resolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+
+    private fun open(uri: Uri, writable: Boolean, durable: Boolean = false, existingId: String? = null): JSObject {
         require(uri.scheme == "content")
         val columns = arrayOf(OpenableColumns.DISPLAY_NAME, DocumentsContract.Document.COLUMN_FLAGS)
         var name = "Imported note.md"
@@ -223,12 +304,13 @@ class DocumentPlugin(private val activity: Activity) : Plugin(activity) {
             }
         }
         val result = payload(name, read(uri))
-        if (writable && supportsWrite) {
-            val id = UUID.randomUUID().toString()
-            sources[id] = uri
-            if (sources.size > 32) sources.remove(sources.keys.first())
-            result.put("id", id)
-        }
+        val id = existingId ?: savedSources.all.entries.firstOrNull { it.value == uri.toString() }?.key ?: UUID.randomUUID().toString()
+        sources[id] = uri
+        if (sources.size > 64) sources.remove(sources.keys.first())
+        val saved = durable && (savedSources.contains(id) || savedSources.edit().putString(id, uri.toString()).commit())
+        result.put("id", id)
+        result.put("durable", saved)
+        result.put("writable", writable && supportsWrite && canWrite(uri))
         return result
     }
 

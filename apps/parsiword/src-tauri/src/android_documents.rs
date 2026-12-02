@@ -36,3 +36,17 @@ pub async fn pick_android_notebook(handle: State<'_, PluginHandle<tauri::Wry>>) 
 pub async fn open_android_notebook_file(handle: State<'_, PluginHandle<tauri::Wry>>, id: String) -> Result<Value, String> {
     handle.run_mobile_plugin("openNotebookFile", serde_json::json!({ "id": id })).map_err(|error| error.to_string())
 }
+
+#[tauri::command]
+pub async fn reopen_android_document(handle: State<'_, PluginHandle<tauri::Wry>>, id: String) -> Result<Value, String> {
+    handle.run_mobile_plugin("reopen", serde_json::json!({ "id": id })).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn android_file_recoveries(handle: State<'_, PluginHandle<tauri::Wry>>) -> Result<Value, String> {
+    handle.run_mobile_plugin("recoveries", ()).map_err(|error| error.to_string())
+}
+#[tauri::command]
+pub async fn open_android_file_recovery(handle: State<'_, PluginHandle<tauri::Wry>>, id: String) -> Result<Value, String> {
+    handle.run_mobile_plugin("openRecovery", serde_json::json!({ "id": id })).map_err(|error| error.to_string())
+}

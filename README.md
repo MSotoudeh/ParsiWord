@@ -153,6 +153,10 @@ For a complete Persian exam sheet, use the XeLaTeX/XePersian path with the bundl
 
 The live preview is an editing view rather than a simulation of Word pagination. Text inside an exported image is not editable Word text. See the [export guide](docs/pdf-export.md) for details.
 
+### Linked files and recovery
+
+Local drafts retain a stable document identity and, where supported, a file reference. Use **Reconnect original** after reopening the app, review conflicting file versions before choosing one, and pin documents in the local library. Android also exposes backups from failed saves as independent drafts. [File lifecycle and remaining limits](docs/source-files.fa.md).
+
 ### Direct model API
 
 Use **AI via API** above the document to connect to OpenAI Responses, an OpenAI-compatible endpoint, or Claude Messages. Enter your own base URL, model ID and API key, preview the selected text, and review the suggestion before applying it. Keys remain in dialog memory and are cleared on close. Native builds use a cancellable Rust HTTP transport; web/PWA requests require the server to allow CORS. [Setup, limits and privacy](docs/llm-api.fa.md).
