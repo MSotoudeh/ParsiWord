@@ -1,0 +1,12 @@
+{
+  "name": "parsiword-mcp",
+  "private": true,
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node smoke.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
+  }
+}

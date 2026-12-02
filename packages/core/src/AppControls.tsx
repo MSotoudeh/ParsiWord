@@ -71,9 +71,9 @@ export const IntroControls = memo(function IntroControls({ direction, onDirectio
         </section>);
 });
 
-export const DocumentHeading = memo(function DocumentHeading({ instanceId, hostControlled = false, compact = false, direction, title, busy, canExport, onDirectionChange, onTitleChange, onOpen, onNew, onSettings, onExport, onExportPdf, onExportMarkdown }: { instanceId?: string; hostControlled?: boolean; compact?: boolean; direction: ExportSettings['direction']; title: string; busy: boolean; canExport: boolean; onDirectionChange: (direction: ExportSettings['direction']) => void; onTitleChange: (title: string) => void; onOpen: () => void; onNew: () => void; onSettings: () => void; onExport: () => void; onExportPdf: () => void; onExportMarkdown: () => void }) {
+export const DocumentHeading = memo(function DocumentHeading({ instanceId, hostControlled = false, compact = false, direction, title, busy, canExport, onDirectionChange, onTitleChange, onOpen, onNew, onSettings, onExport, onExportPdf, onExportMarkdown, onExportHtml }: { instanceId?: string; hostControlled?: boolean; compact?: boolean; direction: ExportSettings['direction']; title: string; busy: boolean; canExport: boolean; onDirectionChange: (direction: ExportSettings['direction']) => void; onTitleChange: (title: string) => void; onOpen: () => void; onNew: () => void; onSettings: () => void; onExport: () => void; onExportPdf: () => void; onExportMarkdown: () => void; onExportHtml?: () => void }) {
   const titleId = instanceId ? `document-title-${instanceId}` : 'document-title';
-  const { t, dir } = useLocale();
+  const { t, dir, locale } = useLocale();
   return (<div className={hostControlled ? 'document-host-controls flex min-w-0 max-w-full flex-wrap items-center gap-1' : 'document-heading'}>
               {compact && <ToggleGroup type="single" variant="outline" size="sm" spacing={0} dir="ltr" value={direction}
                 onValueChange={value => { if (value === 'rtl' || value === 'ltr' || value === 'auto') onDirectionChange(value); }}
@@ -98,6 +98,7 @@ export const DocumentHeading = memo(function DocumentHeading({ instanceId, hostC
                     <DropdownMenuGroup>
                       <DropdownMenuLabel>{t("ذخیره در قالب")}</DropdownMenuLabel>
                       {!compact && <DropdownMenuItem className="export-menu-item" onSelect={onExportPdf} disabled={busy || !canExport}><FileType2 aria-hidden="true" />{t("ذخیرهٔ فایل PDF")}</DropdownMenuItem>}
+                      {onExportHtml && <DropdownMenuItem className="export-menu-item" onSelect={onExportHtml} disabled={busy || !canExport}><FileCode2 aria-hidden="true" />{locale === 'fa' ? 'ذخیرهٔ فایل HTML' : 'Save HTML file'}</DropdownMenuItem>}
                       <DropdownMenuItem className="export-menu-item" onSelect={onExportMarkdown} disabled={busy}><FileCode2 aria-hidden="true" />{t("ذخیرهٔ فایل Markdown")}</DropdownMenuItem>
                     </DropdownMenuGroup>
                   </DropdownMenuContent>

@@ -35,6 +35,8 @@ export const savePdf = (bytes: Uint8Array, filename: string) =>
     extension: 'pdf',
     mime: 'application/pdf',
   });
+export const saveHtml = (bytes: Uint8Array, filename: string) =>
+  saveBytes(bytes, filename, { label: 'HTML document', extension: 'html', mime: 'text/html;charset=utf-8' });
 export const saveMarkdown = (markdown: string, filename: string) =>
   saveBytes(new TextEncoder().encode(markdown), filename, {
     label: 'Markdown document',

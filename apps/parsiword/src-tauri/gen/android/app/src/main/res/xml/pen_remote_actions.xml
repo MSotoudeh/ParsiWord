@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<remote-actions version="1.2">
+    <action id="next_page" label="@string/pen_next_page" priority="1" trigger_key="PAGE_DOWN">
+        <preference name="gesture" value="click|swipe_down" />
+    </action>
+    <action id="previous_page" label="@string/pen_previous_page" priority="2" trigger_key="PAGE_UP">
+        <preference name="gesture" value="double_click|swipe_up" />
+    </action>
+</remote-actions>

@@ -49,3 +49,6 @@ __pycache__/
 *.vsix
 apps/vscode/.test-profile/
 apps/vscode/.test-extensions/
+
+# Local MCP documents database
+/services/mcp/*.sqlite*

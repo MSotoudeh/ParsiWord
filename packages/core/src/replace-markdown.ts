@@ -5,11 +5,11 @@ import type { RichSourceDocument } from './rich-source';
 import { canApplyMarkdown } from './document-limits';
 
 /** One source-exact document replacement in the existing ProseMirror history. */
-export function replaceMarkdown(editor: Editor, ledger: RichSourceDocument, current: string, next: string, silent = false) {
-  if (editor.isDestroyed || !editor.isEditable || !canApplyMarkdown(current, next)) return false;
+export function replaceMarkdown(editor: Editor, ledger: RichSourceDocument, current: string, next: string, silent = false, allowReadOnly = false) {
+  if (editor.isDestroyed || (!editor.isEditable && !allowReadOnly) || !canApplyMarkdown(current, next)) return false;
   const displayed = ledger.snapshot(editor.state.doc).text;
   // Flush a pending source edit without discarding earlier sample history.
-  if (displayed !== current && !replaceMarkdown(editor, ledger, displayed, current, true)) return false;
+  if (displayed !== current && !replaceMarkdown(editor, ledger, displayed, current, true, allowReadOnly)) return false;
   if (current === next) return true;
   const parsed = parseRichMarkdown(next), doc = editor.schema.nodeFromJSON(parsed.document);
   const tr = closeHistory(editor.state.tr.replaceWith(0, editor.state.doc.content.size, doc.content))

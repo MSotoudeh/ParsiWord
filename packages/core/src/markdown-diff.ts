@@ -56,7 +56,12 @@ export function compareMarkdown(before: string, after: string, maxEditLength = 2
       const cost = removed[line].length + inserted[line].length;
       if (!oldLine || !newLine || cost > 10_000 || cost > budget) continue;
       budget -= cost;
-      const words = diffArrays(wordTokens(removed[line]), wordTokens(inserted[line]), { timeout: 5, maxEditLength: 256 });
+      const oldWords = wordTokens(removed[line]), newWords = wordTokens(inserted[line]);
+      // On short lines the edit bound is sufficient. A wall-clock budget can
+      // otherwise turn small diffs into whole-line changes under CPU load.
+      const words = diffArrays(oldWords, newWords, {
+        maxEditLength: 256, ...(oldWords.length + newWords.length > 128 ? { timeout: 5 } : {}),
+      });
       if (!words) continue;
       oldLine.words = []; newLine.words = [];
       let oldOffset = 0, newOffset = 0;

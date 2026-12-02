@@ -1,6 +1,17 @@
 import type { ExportSettings } from './document-model';
 import type { AppearanceSettings } from './appearance';
 
+export type OpenedMarkdown = {
+  name: string;
+  text: string;
+  sourceName?: string;
+  startEditing?: boolean;
+  saveOriginal?: (markdown: string) => Promise<'saved' | 'conflict'>;
+};
+
+export type NotebookFile = { id: string; path: string };
+export type NotebookFolder = { name: string; files: NotebookFile[]; open: (id: string) => Promise<OpenedMarkdown | null> };
+
 export type DocumentSnapshot = { markdown: string; dirty: boolean };
 export type SaveFormat = { label: string; extension: string; mime: string };
 export type HostCommand = 'source' | 'preview' | 'diff' | 'stagedDiff' | 'nativeDiff' | 'nativeStagedDiff' | 'save' | 'undo' | 'redo' | 'new';
@@ -21,7 +32,10 @@ export interface EditorHost {
   nativeFonts?: boolean;
   fontResource?: (url: string) => Promise<Uint8Array>;
   saveBytes?: (bytes: Uint8Array, filename: string, format: SaveFormat) => Promise<boolean>;
-  openMarkdown?: () => Promise<{ name: string; text: string } | null>;
+  openMarkdown?: () => Promise<OpenedMarkdown | null>;
+  openNotebook?: () => Promise<NotebookFolder | null>;
+  openEditableFile?: () => Promise<OpenedMarkdown | null>;
+  subscribeIncomingFile?: (listener: (file: OpenedMarkdown) => void, onError: () => void) => () => void;
   /** Follow a preview link using this document's host, outside the editor webview. */
   openLink?: (href: string) => Promise<void>;
   initial?: { markdown: string; settings: ExportSettings; dirty: boolean; viewMode?: DocumentViewMode; recovery?: 'oversize' };

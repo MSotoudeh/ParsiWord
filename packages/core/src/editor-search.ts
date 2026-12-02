@@ -8,13 +8,44 @@ export function findText(text: string, query: string, matchCase = false): Search
   if (!query) return [];
   return Array.from(text.matchAll(searchPattern(query, matchCase)), match => ({ from: match.index, to: match.index + match[0].length }));
 }
+function persianProjection(text: string, ignoreJoiner: boolean, keepOffsets: boolean) {
+  let projected = '';
+  const spans: SearchMatch[] = [];
+  let offset = 0;
+  for (const char of text) {
+    const next = offset + char.length;
+    if (/[\u064B-\u065F\u0670]/u.test(char) || ignoreJoiner && char === '\u200C') {
+      if (keepOffsets && spans.length) spans[spans.length - 1].to = next;
+    } else {
+      projected += char === 'ي' || char === 'ى' ? 'ی' : char === 'ك' ? 'ک' : char;
+      if (keepOffsets) {
+        const span = { from: offset, to: next };
+        for (let unit = offset; unit < next; unit++) spans.push(span);
+      }
+    }
+    offset = next;
+  }
+  return { projected, spans };
+}
+
+export function findPersianText(text: string, query: string, matchCase = false, ignoreJoiner = false): SearchMatch[] {
+  if (!query) return [];
+  const source = persianProjection(text, ignoreJoiner, true);
+  const needle = persianProjection(query, ignoreJoiner, false).projected;
+  return findText(source.projected, needle, matchCase).map(match => ({
+    from: source.spans[match.from].from,
+    to: source.spans[match.to - 1].to,
+  }));
+}
+
 /** Inline marks do not split a match; block boundaries and atoms do. */
-export function findRich(doc: ProseMirrorNode, query: string, matchCase = false): SearchMatch[] {
+export function findRich(doc: ProseMirrorNode, query: string, matchCase = false, persian = false, ignoreJoiner = false): SearchMatch[] {
   const matches: SearchMatch[] = [];
   doc.descendants((node, pos) => {
     if (!node.isTextblock) return;
     const text = node.textBetween(0, node.content.size, '', '\uFFFC');
-    for (const match of findText(text, query, matchCase)) matches.push({ from: pos + 1 + match.from, to: pos + 1 + match.to });
+    const found = persian && node.type.name !== 'codeBlock' ? findPersianText(text, query, matchCase, ignoreJoiner) : findText(text, query, matchCase);
+    for (const match of found) matches.push({ from: pos + 1 + match.from, to: pos + 1 + match.to });
     return false;
   });
   return matches;

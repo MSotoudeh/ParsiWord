@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pen_next_page">خواندن صفحهٔ بعد</string>
+    <string name="pen_previous_page">خواندن صفحهٔ قبل</string>
+    <string name="shortcut_quick_note">یادداشت سریع</string>
+</resources>

@@ -11,9 +11,9 @@ import { useLocale } from './locale';
 import './editor-search.css';
 
 export type SearchRequest = { action: EditorAction; sequence: number; rich: boolean };
-export function EditorSearch({ request, markdown, source, rich, readOnly, onChange, onClose, instanceId }: {
+export function EditorSearch({ request, markdown, source, rich, readOnly, onChange, onClose, instanceId, reading = false }: {
   instanceId?: string; request: SearchRequest; markdown: string; source: RefObject<HTMLTextAreaElement | null>; rich: Editor | null;
-  readOnly: boolean; onChange: (text: string) => boolean; onClose: () => void;
+  reading?: boolean; readOnly: boolean; onChange: (text: string) => boolean; onClose: () => void;
 }) {
   const { locale, number } = useLocale();
   const highlightName = instanceId ? `parsiword-find-${instanceId}` : 'parsiword-find';
@@ -26,10 +26,12 @@ export function EditorSearch({ request, markdown, source, rich, readOnly, onChan
   const [replacement, setReplacement] = useState('');
   const [mode, setMode] = useState(request.action);
   const [matchCase, setMatchCase] = useState(false);
+  const [persian, setPersian] = useState(reading && fa);
+  const [ignoreJoiner, setIgnoreJoiner] = useState(false);
   const [index, setIndex] = useState(0);
   const [revision, setRevision] = useState(0);
   const goTo = mode === 'goToLine';
-  const matches = useMemo(() => goTo ? [] : isRich ? findRich(rich!.state.doc, query, matchCase) : findText(markdown, query, matchCase), [goTo, isRich, rich, query, matchCase, markdown, revision]);
+  const matches = useMemo(() => goTo ? [] : isRich ? findRich(rich!.state.doc, query, matchCase, reading && persian, ignoreJoiner) : findText(markdown, query, matchCase), [goTo, isRich, rich, query, matchCase, markdown, revision, reading, persian, ignoreJoiner]);
   const activeIndex = Math.min(index, Math.max(0, matches.length - 1));
   const current = matches[activeIndex];
   useEffect(() => {
@@ -51,7 +53,15 @@ export function EditorSearch({ request, markdown, source, rich, readOnly, onChan
       if (focus) source.current.focus();
     }
   };
-  const navigate = (step: number) => { if (matches.length) setIndex(value => (Math.min(value, matches.length - 1) + step + matches.length) % matches.length); };
+  const lastJump = useRef<SearchMatch | undefined>(undefined);
+  const navigate = (step: number) => {
+    if (!matches.length) return;
+    const next = reading && !lastJump.current ? (step < 0 ? matches.length - 1 : 0)
+      : (activeIndex + step + matches.length) % matches.length;
+    setIndex(next);
+    lastJump.current = matches[next];
+    if (reading) select(matches[next]);
+  };
   useEffect(() => { const first = matches.findIndex(match => match.from >= anchor.current); setIndex(first < 0 ? 0 : first); }, [query, matchCase, isRich]);
   useEffect(() => {
     if (request.action === 'findNext') navigate(1);
@@ -59,7 +69,7 @@ export function EditorSearch({ request, markdown, source, rich, readOnly, onChan
     else { setMode(request.action); input.current?.focus(); input.current?.select(); }
   }, [request.sequence]);
   useEffect(() => {
-    select(current);
+    if (!reading) select(current);
     if (!('Highlight' in window) || !CSS.highlights) return;
     const visibleMatches = matches.slice(0, 2000);
     if (current && activeIndex >= 2000) visibleMatches.push(current);
@@ -73,8 +83,8 @@ export function EditorSearch({ request, markdown, source, rich, readOnly, onChan
     const active = ranges[Math.min(activeIndex, 2000)];
     CSS.highlights.set(`${highlightName}-current`, new Highlight(...(active ? [active] : [])));
     return () => { CSS.highlights.delete(highlightName); CSS.highlights.delete(`${highlightName}-current`); };
-  }, [matches, index, isRich, rich]);
-  const close = () => { if (current) select(current, true); else if (isRich) rich!.commands.focus(); else source.current?.focus(); onClose(); };
+  }, [matches, index, isRich, rich, reading]);
+  const close = () => { if (reading) { onClose(); return; } if (current) select(current, true); else if (isRich) rich!.commands.focus(); else source.current?.focus(); onClose(); };
   const replace = (all: boolean) => {
     if (readOnly || !current) return;
     if (isRich) {
@@ -103,11 +113,16 @@ export function EditorSearch({ request, markdown, source, rich, readOnly, onChan
     if (event.key === 'Enter') { event.preventDefault(); if (goTo) jump(); else navigate(event.shiftKey ? -1 : 1); }
   }}>
     <FieldGroup className="editor-search-fields">
-      <Field orientation="horizontal"><FieldLabel className="sr-only" htmlFor={elementId("editor-find-query")}>{goTo ? fa ? 'خط:ستون' : 'Line:column' : fa ? 'جست‌وجو' : 'Find'}</FieldLabel><Input ref={input} id={elementId("editor-find-query")} value={query} onChange={event => setQuery(event.target.value)} placeholder={goTo ? fa ? 'خط:ستون Markdown' : 'Markdown line:column' : fa ? 'جست‌وجو در سند' : 'Find in document'} /></Field>
+      <Field orientation="horizontal"><FieldLabel className="sr-only" htmlFor={elementId("editor-find-query")}>{goTo ? fa ? 'خط:ستون' : 'Line:column' : fa ? 'جست‌وجو' : 'Find'}</FieldLabel><Input ref={input} id={elementId("editor-find-query")} value={query} onChange={event => { lastJump.current = undefined; setQuery(event.target.value); }} placeholder={goTo ? fa ? 'خط:ستون Markdown' : 'Markdown line:column' : fa ? 'جست‌وجو در سند' : 'Find in document'} /></Field>
       {mode === 'replace' && <Field orientation="horizontal"><FieldLabel className="sr-only" htmlFor={elementId("editor-replace-text")}>{fa ? 'جایگزین' : 'Replace'}</FieldLabel><Input id={elementId("editor-replace-text")} value={replacement} onChange={event => setReplacement(event.target.value)} disabled={readOnly} placeholder={fa ? 'جایگزین با' : 'Replace with'} /></Field>}
     </FieldGroup>
     {goTo ? <Button variant="outline" onClick={jump}>{fa ? 'رفتن' : 'Go'}</Button> : <>
       <Toggle size="sm" pressed={matchCase} onPressedChange={setMatchCase} aria-label={fa ? 'تطبیق بزرگی حروف' : 'Match case'}><CaseSensitive data-icon="inline-start" /></Toggle>
+      {reading && <Toggle size="sm" pressed={persian} onPressedChange={value => { lastJump.current = undefined; setPersian(value); }}
+        aria-label={fa ? 'هم‌ارزی حروف فارسی و عربی' : 'Match Persian and Arabic letter variants'}>ی / ي</Toggle>}
+      {reading && persian && <Toggle size="sm" pressed={ignoreJoiner} onPressedChange={value => { lastJump.current = undefined; setIgnoreJoiner(value); }}>
+        {fa ? 'نادیده‌گرفتن نیم‌فاصله' : 'Ignore half-spaces'}
+      </Toggle>}
       <span className="search-count" aria-live="polite">{matches.length ? `${number(Math.min(index, matches.length - 1) + 1)} / ${number(matches.length)}` : fa ? 'نتیجه‌ای نیست' : 'No results'}</span>
       <Button variant="outline" size="icon-sm" disabled={!matches.length} aria-label={fa ? 'نتیجهٔ قبلی' : 'Previous match'} onClick={() => navigate(-1)}><ArrowUp data-icon="inline-start" /></Button>
       <Button variant="outline" size="icon-sm" disabled={!matches.length} aria-label={fa ? 'نتیجهٔ بعدی' : 'Next match'} onClick={() => navigate(1)}><ArrowDown data-icon="inline-start" /></Button>

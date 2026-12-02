@@ -1876,3 +1876,53 @@ body {
     height: 3.125rem;
   }
 }
+
+.live-workspace[data-reading="true"] .editing-pane {
+  display: none;
+}
+
+.live-workspace[data-reading="true"] .preview-pane {
+  display: block;
+}
+
+.live-workspace[data-reading="true"] .preview-panel {
+  max-width: 78ch;
+  margin-inline: auto;
+}
+
+.app-shell[data-reading="true"] .intro {
+  padding-block: 0.5rem;
+}
+.app-shell[data-reading="true"] .intro :is(h1, .intro-description, .intro-art) {
+  display: none;
+}
+
+[data-reading-palette="paper"] {
+  --reader-text: #352817;
+  --reader-surface: #f8ecd6;
+  color: var(--reader-text);
+  background-color: var(--reader-surface);
+}
+[data-reading-palette="amoled"] {
+  --reader-text: #f4f4f4;
+  --reader-surface: #000;
+  color: var(--reader-text);
+  background-color: var(--reader-surface);
+}
+.preview-panel[data-reading-palette] .rich-document {
+  line-height: inherit;
+  color: var(--reader-text, inherit);
+}
+.preview-panel[data-reading-palette="paper"] .rich-document a {
+  color: #62472c;
+}
+.preview-panel[data-reading-palette="amoled"] .rich-document a {
+  color: #acd6ff;
+}
+
+.live-workspace[data-reading="true"] .rich-document li[data-checked]::marker {
+  content: "☐  ";
+}
+.live-workspace[data-reading="true"] .rich-document li[data-checked="true"]::marker {
+  content: "☑  ";
+}

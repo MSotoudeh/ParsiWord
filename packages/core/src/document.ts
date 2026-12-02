@@ -4,3 +4,4 @@ export { MAX_MARKDOWN_LENGTH, canApplyMarkdown } from './document-limits';
 export { normalizeSettings, isExportSettings, isRecord } from './document-validation';
 export { DocumentSession, type SessionSnapshot, type MutationOrigin } from './document-session';
 export { markdownParser, markdownContext, collectDefinitions, documentFontUsage, flowingText, type MarkdownContext } from './markdown';
+export { MAX_TEXT_FILE_BYTES, decodeTextFile, encodeTextFile, sameFileBytes } from './text-file';

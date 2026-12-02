@@ -1,11 +1,24 @@
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
-        .invoke_handler(tauri::generate_handler![google_fonts::google_font_request])
+        .plugin(tauri_plugin_fs::init());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(android_documents::init()).invoke_handler(tauri::generate_handler![
+        google_fonts::google_font_request,
+        android_documents::pick_android_document,
+        android_documents::next_android_document,
+        android_documents::save_android_document,
+        android_documents::pick_android_notebook,
+        android_documents::open_android_notebook_file,
+    ]);
+    #[cfg(not(target_os = "android"))]
+    let builder = builder.invoke_handler(tauri::generate_handler![google_fonts::google_font_request]);
+    builder
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
-mod google_fonts;
 
+#[cfg(target_os = "android")]
+mod android_documents;
+mod google_fonts;

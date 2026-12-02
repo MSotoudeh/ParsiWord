@@ -1,6 +1,12 @@
 package app.parsiword.mobile
 
+import android.content.Intent
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.drawable.Icon
+import android.os.Build
 import android.os.Bundle
+import java.util.concurrent.ConcurrentLinkedQueue
 import android.graphics.Color
 import android.view.View
 import androidx.activity.enableEdgeToEdge
@@ -10,9 +16,38 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
+  companion object { const val QUICK_NOTE = "app.parsiword.mobile.QUICK_NOTE" }
+
+  private val incomingDocuments = ConcurrentLinkedQueue<Intent>()
+
+  fun takeIncomingDocument(): Intent? = incomingDocuments.poll()
+
+  private fun receiveDocument(intent: Intent?) {
+    if (intent != null && (intent.action == Intent.ACTION_VIEW || intent.action == Intent.ACTION_SEND || intent.action == QUICK_NOTE)) {
+      incomingDocuments.add(intent)
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    receiveDocument(intent)
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    if (savedInstanceState == null) receiveDocument(intent)
+    if (Build.VERSION.SDK_INT >= 25) {
+      runCatching {
+        getSystemService(ShortcutManager::class.java)?.addDynamicShortcuts(listOf(
+          ShortcutInfo.Builder(this, "quick-note")
+            .setShortLabel(getString(R.string.shortcut_quick_note))
+            .setIcon(Icon.createWithResource(this, R.mipmap.ic_launcher))
+            .setIntent(Intent(QUICK_NOTE).setClass(this, MainActivity::class.java))
+            .build()
+        ))
+      }
+    }
     // Keep the editor and export controls clear of Android's status/navigation bars.
     val content = findViewById<View>(android.R.id.content)
     content.setBackgroundColor(Color.parseColor("#f5f7f6"))

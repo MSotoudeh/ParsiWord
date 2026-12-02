@@ -1,8 +1,16 @@
 import { useLocale } from './locale';
 import { createPortal } from 'react-dom';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { editorHost, type DocumentComparison, type EditorHost, type DocumentViewMode } from './host';
+import { editorHost, type DocumentComparison, type EditorHost, type DocumentViewMode, type OpenedMarkdown } from './host';
 import type { Editor } from '@tiptap/react';
+import { DraftShelf, readArchivedDrafts, writeArchivedDrafts, type ArchivedDraft } from './DraftShelf';
+import { ConnectorDialog } from './ConnectorDialog';
+import { NotebookDialog } from './NotebookDialog';
+import { InkPad } from './InkPad';
+import { ReaderAppearanceControl, loadReaderAppearance } from './ReaderAppearance';
+import { ReaderTasks } from './ReaderTasks';
+import { ReaderOutline } from './ReaderOutline';
+import { applyTextareaEdit, decodeTextFile, MAX_TEXT_FILE_BYTES, textareaToSourceOffset } from './text-file';
 import { EditorSearch, type SearchRequest } from './EditorSearch';
 import { compareMarkdown } from './markdown-diff';
 import { DiffToolbar } from './DiffToolbar';
@@ -27,7 +35,7 @@ import { BookOpen, CheckCheck, Code2, ShieldCheck } from 'lucide-react';
 import { exportPreparedWord, safeFilename } from './adapters/word';
 import { markdownContext } from './markdown';
 import { defaultSettings, type ExportSettings } from './document-model';
-import { openMarkdown, saveDocx, saveMarkdown, savePdf } from './adapters/files';
+import { openMarkdown, saveDocx, saveMarkdown, savePdf, saveHtml } from './adapters/files';
 import { activateFont, documentFonts, fontError } from './adapters/fonts';
 import { Badge } from '@/components/ui/badge';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
@@ -50,7 +58,7 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
   const displayTheme = useDisplayTheme(platform.kind);
   const [initial] = useState(() => platform.initial ?? { markdown: defaultDocument, settings: { ...defaultSettings, title: locale === 'en' ? 'My note' : defaultSettings.title } });
   const [session] = useState(() => new DocumentSession(initial.markdown, initial.settings));
-  const { markdown, settings } = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const { markdown, settings, composing } = useSyncExternalStore(session.subscribe, session.getSnapshot);
   useLayoutEffect(() => {
     if (!displaySettings) return;
     session.update('title', displaySettings.title);
@@ -64,11 +72,19 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
   const [search, setSearch] = useState<SearchRequest | null>(null);
   const [richEditor, setRichEditor] = useState<Editor | null>(null);
   const [retainHistory, setRetainHistory] = useState(false);
-  const readOnly = !!platform.readOnly;
+  const [reading, setReading] = useState(false);
+  const [readingAppearance, setReadingAppearance] = useState(loadReaderAppearance);
+  const [sourceFile, setSourceFile] = useState<OpenedMarkdown | null>(null);
+  const [diskText, setDiskText] = useState<string | null>(null);
+  const [diskState, setDiskState] = useState<'idle' | 'saving' | 'conflict' | 'error'>('idle');
+  const diskSaving = useRef(false);
+  const currentFile = useRef<OpenedMarkdown | null>(null);
+  const documentIdentity = useRef(Symbol());
+  const readOnly = !!platform.readOnly || reading;
   const diff = useMemo(() => comparison ? comparison.side === 'original' ? compareMarkdown(markdown, comparison.other) : compareMarkdown(comparison.other, markdown) : undefined, [markdown, comparison]);
   const diffSide = comparison && diff?.[comparison.side];
   const oversized = markdown.length > MAX_MARKDOWN_LENGTH;
-  const viewMode = oversized ? 'source' : mode ?? (platform.kind === 'vscode' ? platform.initial?.viewMode ?? 'combined' : 'combined');
+  const viewMode = oversized ? 'source' : reading ? 'rendered' : mode ?? (platform.kind === 'vscode' ? platform.initial?.viewMode ?? 'combined' : 'combined');
   const setMarkdown = useCallback((next: string | ((previous: string) => string), origin: Exclude<MutationOrigin, 'host'> = 'source') => {
     if (platform.readOnly) return false;
     const previous = session.getSnapshot().markdown;
@@ -94,9 +110,28 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
   const [saved, setSaved] = useState(!platform.initial?.dirty);
   const [storageError, setStorageError] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
-  const [previous, setPrevious] = useState<string | null>(null);
+  const [previous, setPrevious] = useState<{ markdown: string; title: string; file: OpenedMarkdown | null; disk: string | null } | null>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const preview = useRef<HTMLDivElement>(null);
+  const findInReading = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!reading || oversized) return;
+    const page = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (event.key !== 'PageDown' && event.key !== 'PageUp' || target?.closest('input, textarea, [role="dialog"]')) return;
+      const panel = preview.current;
+      const direction = event.key === 'PageDown' ? 1 : -1;
+      event.preventDefault();
+      if (panel && panel.scrollHeight > panel.clientHeight + 1 && getComputedStyle(panel).overflowY === 'auto') {
+        panel.scrollBy({ top: direction * panel.clientHeight * 0.88 });
+      } else {
+        window.scrollBy({ top: direction * window.innerHeight * 0.88 });
+      }
+    };
+    document.addEventListener('keydown', page);
+    return () => document.removeEventListener('keydown', page);
+  }, [reading, oversized]);
   const richSource = useRef<RichSourceDocument | null>(null);
   const onRichEditor = useCallback((editor: Editor | null, source?: RichSourceDocument) => {
     richSource.current = editor ? source ?? null : null;
@@ -245,6 +280,21 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
     }, 500);
     return () => clearTimeout(timer);
   }, [markdown, settings, platform]);
+  useEffect(() => {
+    if (!platform.persistDraft || platform.kind === 'vscode') return;
+    const flush = () => {
+      const { markdown, settings } = session.snapshot();
+      try { platform.persistDraft?.({ markdown, settings }); }
+      catch { /* The regular autosave state reports storage errors while visible. */ }
+    };
+    const onVisibility = () => { if (document.hidden) flush(); };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [platform, session]);
   useEffect(() => { platform.settingsChanged?.(settings); }, [settings, platform]);
   useEffect(() => platform.subscribeDocument?.(snapshot => {
     session.replace(snapshot.markdown);
@@ -276,12 +326,14 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
     if (!el) return;
     const markdown = session.getSnapshot().markdown;
     const start = el.selectionStart; const end = el.selectionEnd;
-    const selected = markdown.slice(start, end);
-    if (!setMarkdown(markdown.slice(0, start) + before + selected + after + markdown.slice(end), 'toolbar')) return;
+    const displayed = el.value;
+    const selected = displayed.slice(start, end);
+    const replacement = displayed.slice(0, start) + before + selected + after + displayed.slice(end);
+    if (!setMarkdown(applyTextareaEdit(markdown, replacement), 'toolbar')) return;
     requestAnimationFrame(() => { el.focus(); el.setSelectionRange(start + before.length, end + before.length); });
   }, [session, setMarkdown]);
 
-  const convert = useCallback(async (format: 'docx' | 'pdf' | 'md') => {
+  const convert = useCallback(async (format: 'docx' | 'pdf' | 'md' | 'html') => {
     const { markdown, settings } = session.snapshot();
     if ((!markdown.trim() && format !== 'md') || exporting.current) return;
     exporting.current = true;
@@ -290,7 +342,10 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
       const filename = safeFilename(settings.title).replace(/\.docx$/i, `.${format}`);
       let saved: boolean;
       if (format === 'md') saved = await saveMarkdown(markdown, filename);
-      else {
+      else if (format === 'html') {
+        const { exportPreparedHtml } = await import('./adapters/html');
+        saved = await saveHtml(await exportPreparedHtml(markdownContext(markdown), settings, locale, platform.resolveImage ?? localImages.resolveImage, platform.readImage), filename);
+      } else {
         const context = markdownContext(markdown);
         const fonts = await documentFonts(settings.fontFamily, context.root);
         if (format === 'pdf') {
@@ -299,7 +354,7 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
         } else saved = await saveDocx(await exportPreparedWord(context, settings, fonts, undefined, platform.resolveImage ?? localImages.resolveImage, platform.readImage), filename);
       }
       if (saved) {
-        const label = format === 'docx' ? 'Word' : format === 'md' ? 'Markdown' : 'PDF';
+        const label = format === 'docx' ? 'Word' : format === 'md' ? 'Markdown' : format === 'html' ? 'HTML' : 'PDF';
         setNotice({ text: locale === 'en' ? `${label} file saved.` : `فایل ${label} آماده شد و ذخیره شد.` });
       }
     } catch (error) {
@@ -308,36 +363,126 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
     } finally { exporting.current = false; setBusy(false); }
   }, [t, locale, session, platform, localImages.resolveImage]);
 
-  const importFile = useCallback(async () => {
-    if (platform.kind === 'web') { input.current?.click(); return; }
+  const [archived, setArchived] = useState(() => platform.kind === 'vscode' ? [] : readArchivedDrafts());
+  const archive = useRef(archived);
+  const storeArchive = useCallback((next: ArchivedDraft[]) => {
+    archive.current = next;
+    setArchived(next);
+    try { writeArchivedDrafts(next); }
+    catch {
+      setNotice({ error: true, text: locale === 'fa' ? 'پیش‌نویس فقط تا بستن برنامه در دسترس است.' : 'The draft is available until you close the app.' });
+    }
+  }, [locale]);
+
+  const rememberCurrent = useCallback(() => {
+    const { markdown, settings } = session.snapshot();
+    setPrevious({ markdown, title: settings.title, file: currentFile.current, disk: diskText });
+    if (platform.kind !== 'vscode' && markdown !== defaultDocument && (markdown || currentFile.current || settings.title !== initial.settings.title)) {
+      const next = archive.current.filter(draft => draft.title !== settings.title || draft.markdown !== markdown);
+      const timestamp = Date.now();
+      storeArchive([{ id: String(timestamp) + '-' + Math.random().toString(36).slice(2), markdown, title: settings.title, timestamp }, ...next].slice(0, 6));
+    }
+  }, [diskText, session, platform.kind, storeArchive, initial.settings.title]);
+
+  const openDocument = useCallback((file: OpenedMarkdown, enterReader: boolean) => {
+    if (session.getSnapshot().composing) return;
+    rememberCurrent();
+    documentIdentity.current = Symbol();
+    session.replace(file.text);
+    setInactiveSource(file.text);
+    setPreviewMarkdown(file.text);
+    update('title', file.name);
+    currentFile.current = file.sourceName ? file : null;
+    setSourceFile(currentFile.current);
+    setDiskText(file.saveOriginal ? file.text : null);
+    setDiskState('idle');
+    setSearch(null);
+    setReading(enterReader);
+    selectEditingView(enterReader ? 'preview' : 'edit');
+  }, [rememberCurrent, selectEditingView, session, update]);
+
+  const [incoming, setIncoming] = useState<OpenedMarkdown[]>([]);
+  useEffect(() => platform.subscribeIncomingFile?.(
+    file => setIncoming(list => [...list, file]),
+    () => setNotice({ text: locale === 'fa' ? 'فایل دریافتی باز نشد.' : 'Could not open the shared file.', error: true }),
+  ), [locale, platform]);
+  useEffect(() => {
+    const file = incoming[0];
+    if (!file || composing) return;
+    setIncoming(list => list.slice(1));
+    openDocument(file, !file.startEditing);
+  }, [composing, incoming, openDocument]);
+
+  const importFile = useCallback(async (editable = false) => {
+    if (platform.kind === 'web' && !editable) { input.current?.click(); return; }
     try {
-      const file = await openMarkdown();
-      if (file) { setPrevious(session.getSnapshot().markdown); if (setMarkdown(file.text, 'import')) update('title', file.name); }
+      const file = editable ? await platform.openEditableFile?.() : await openMarkdown();
+      if (file) openDocument(file, !!file.sourceName);
     } catch (error) {
       setNotice({ text: t(errorMessage(error, "باز کردن فایل انجام نشد. یک فایل متنی یا Markdown انتخاب کن.")), error: true });
     }
-  }, [update, t, session, setMarkdown]);
+  }, [openDocument, platform, t]);
+
+  const saveOriginal = useCallback(async () => {
+    const file = currentFile.current;
+    if (!file?.saveOriginal || diskSaving.current || session.getSnapshot().composing) return;
+    diskSaving.current = true;
+    setDiskState('saving');
+    const { markdown } = session.snapshot();
+    try {
+      const status = await file.saveOriginal(markdown);
+      if (currentFile.current !== file) return;
+      setDiskState(status === 'conflict' ? 'conflict' : 'idle');
+      if (status === 'saved') setDiskText(markdown);
+    } catch {
+      if (currentFile.current === file) setDiskState('error');
+    } finally {
+      diskSaving.current = false;
+    }
+  }, [session]);
 
   const onDirectionChange = useCallback((direction: ExportSettings['direction']) => update('direction', direction), [update]);
   const onTitleChange = useCallback((title: string) => update('title', title), [update]);
   const onSettings = useCallback(() => setSheet('settings'), []);
   const onNew = useCallback(() => {
     if (platform.kind === 'vscode') { platform.command?.('new'); return; }
-    setPrevious(session.getSnapshot().markdown);
+    if (session.getSnapshot().composing) return;
+    rememberCurrent();
+    documentIdentity.current = Symbol();
+    currentFile.current = null;
+    setSourceFile(null);
+    setDiskText(null);
+    setDiskState('idle');
+    setReading(false);
     setMarkdown('');
+    setInactiveSource('');
+    setPreviewMarkdown('');
     update('title', t("یادداشت تازه"));
-    focusEditor();
-  }, [update, focusEditor, t, session, setMarkdown]);
+    selectEditingView('edit');
+    requestAnimationFrame(() => editor.current?.focus());
+  }, [update, t, session, setMarkdown, rememberCurrent, selectEditingView]);
   const onRestore = useCallback(() => {
-    if (previous !== null && setMarkdown(previous, 'restore')) setPrevious(null);
-  }, [previous, setMarkdown]);
-  const onOpen = importFile;
+    if (previous === null || session.getSnapshot().composing) return;
+    rememberCurrent();
+    documentIdentity.current = Symbol();
+    session.replace(previous.markdown);
+    update('title', previous.title);
+    setInactiveSource(previous.markdown);
+    setPreviewMarkdown(previous.markdown);
+    currentFile.current = previous.file;
+    setSourceFile(previous.file);
+    setDiskText(previous.disk);
+    setDiskState('idle');
+    setPrevious(null);
+  }, [previous, session, update, rememberCurrent]);
+  const onOpen = useCallback(() => { void importFile(); }, [importFile]);
   const onExport = useCallback(() => { void convert('docx'); }, [convert]);
   const onExportPdf = useCallback(() => { void convert('pdf'); }, [convert]);
   const onExportMarkdown = useCallback(() => { void convert('md'); }, [convert]);
+  const onExportHtml = useCallback(() => { void convert('html'); }, [convert]);
   const onWrap = wrap;
 
-  const documentHeading = <DocumentHeading instanceId={instanceId} hostControlled={platform.kind === 'vscode'} compact={embedded} direction={settings.direction} onDirectionChange={onDirectionChange} title={settings.title} busy={busy} canExport={!!markdown.trim()} onTitleChange={onTitleChange} onOpen={onOpen} onNew={onNew} onSettings={onSettings} onExport={onExport} onExportPdf={onExportPdf} onExportMarkdown={onExportMarkdown} />;
+  const documentHeading = <DocumentHeading instanceId={instanceId} hostControlled={platform.kind === 'vscode'} compact={embedded} direction={settings.direction} onDirectionChange={onDirectionChange} title={settings.title} busy={busy} canExport={!!markdown.trim()} onTitleChange={onTitleChange} onOpen={onOpen} onNew={onNew} onSettings={onSettings} onExport={onExport} onExportPdf={onExportPdf} onExportMarkdown={onExportMarkdown} onExportHtml={platform.kind === 'vscode' ? undefined : onExportHtml} />;
   const wordCount = markdown.trim() ? markdown.trim().split(/\s+/u).length : 0;
   const sampleLibrary = SampleLibraryLauncher && <Suspense fallback={null}><SampleLibraryLauncher
     current={() => session.getSnapshot().markdown} readOnly={readOnly}
@@ -356,12 +501,16 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
     }} /></Suspense>;
 
   return (
-    <div ref={shell} className="app-shell" data-document-title={settings.title} data-embedded={embedded || undefined} data-host={platform.kind} data-comparison={comparison?.side} onKeyDownCapture={event => {
-      if (event.nativeEvent.isComposing || !(event.ctrlKey || event.metaKey)) return;
+    <div ref={shell} className="app-shell" data-document-title={settings.title} data-embedded={embedded || undefined} data-reading={reading || undefined} data-host={platform.kind} data-comparison={comparison?.side} onKeyDownCapture={event => {
+      if (event.nativeEvent.isComposing) return;
+      if (!(event.ctrlKey || event.metaKey)) return;
       const key = event.key.toLowerCase();
       const command = key === 's' ? 'save' : key === 'z' ? (event.shiftKey ? 'redo' : 'undo') : key === 'y' ? 'redo' : null;
       const documentInput = (event.target as HTMLElement).closest('.markdown-editor, .rich-document');
       if (platform.kind !== 'vscode') {
+        if (command === 'save' && currentFile.current?.saveOriginal) {
+          event.preventDefault(); event.stopPropagation(); void saveOriginal(); return;
+        }
         if (retainHistory && documentInput && !readOnly && (command === 'undo' || command === 'redo') && richEditor && richSource.current) {
           event.preventDefault(); event.stopPropagation();
           const current = session.getSnapshot().markdown;
@@ -391,17 +540,103 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
           <Button variant="ghost" disabled={readOnly} onClick={() => platform.command?.('redo')}>Redo</Button>
         </nav>}
         {!embedded && comparison && diff && <DiffToolbar comparison={comparison} diff={diff} index={changeIndex} onNavigate={index => platform.navigateComparison?.(index)} />}
-        {search && <EditorSearch request={search} markdown={markdown} source={editor} rich={richEditor} readOnly={readOnly} instanceId={instanceId} onChange={setMarkdown} onClose={() => setSearch(null)} />}
+        {search && <EditorSearch request={search} markdown={markdown} source={editor} rich={richEditor} readOnly={readOnly} reading={reading} instanceId={instanceId} onChange={setMarkdown} onClose={() => { setSearch(null); if (reading) findInReading.current?.focus({ preventScroll: true }); }} />}
         <IntroControls direction={settings.direction} onDirectionChange={onDirectionChange} />
 
         <div className="workspace">
           <section className="document-panel" aria-label={t("ویرایش سند")}>
             {controlsTarget ? createPortal(documentHeading, controlsTarget) : documentHeading}
+            {!embedded && platform.kind !== 'vscode' && <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+              {archived.length > 0 && <DraftShelf drafts={archived} onOpen={draft => openDocument({ name: draft.title, text: draft.markdown }, false)}
+                onRemove={draft => storeArchive(archive.current.filter(item => item.id !== draft.id))} />}
+              {platform.openNotebook && <NotebookDialog pick={platform.openNotebook} onOpen={file => openDocument(file, true)} />}
+              {platform.openEditableFile && <Button variant="outline" size="sm" onClick={() => { void importFile(true); }}>{locale === 'fa' ? 'بازکردن برای ذخیرهٔ درجا' : 'Open for in-place editing'}</Button>}
+              {!oversized && <Button variant={reading ? 'default' : 'outline'} size="sm" onClick={() => {
+                if (session.getSnapshot().composing) return;
+                setSearch(null);
+                selectEditingView('preview');
+                setReading(!reading);
+              }}>{reading ? (locale === 'fa' ? 'ویرایش' : 'Edit') : (locale === 'fa' ? 'مطالعه' : 'Read')}</Button>}
+              {!oversized && <ConnectorDialog capture={whole => {
+                const base = session.getSnapshot().markdown;
+                const identity = documentIdentity.current;
+                if (whole) return { identity, base, from: 0, to: base.length };
+                const field = editor.current;
+                if (!field || field.selectionStart === field.selectionEnd) return null;
+                return { identity, base, from: textareaToSourceOffset(base, field.selectionStart), to: textareaToSourceOffset(base, field.selectionEnd) };
+              }} apply={(snapshot, replacement) => {
+                const state = session.getSnapshot();
+                if (state.composing || reading || state.markdown !== snapshot.base || documentIdentity.current !== snapshot.identity || !richEditor || !richSource.current) return false;
+                const next = snapshot.base.slice(0, snapshot.from) + replacement + snapshot.base.slice(snapshot.to);
+                if (!replaceMarkdown(richEditor, richSource.current, state.markdown, next)) return false;
+                setRetainHistory(true);
+                return true;
+              }} />}
+              {!platform.readOnly && !oversized && <InkPad capturePlacement={() => {
+                const base = session.getSnapshot().markdown;
+                let offset: number | undefined;
+                if (reading) {
+                  const panel = preview.current;
+                  if (panel) {
+                    const top = Math.max(0, panel.getBoundingClientRect().top);
+                    const blocks = [...panel.querySelectorAll<HTMLElement>('[data-source-start]')];
+                    const block = blocks.find(item => item.getBoundingClientRect().bottom > top + 12);
+                    offset = Number(block?.dataset.sourceStart);
+                  }
+                } else if (editingViewRef.current === 'edit' && editor.current) {
+                  offset = textareaToSourceOffset(base, editor.current.selectionStart);
+                } else if (richEditor && richSource.current?.snapshot(richEditor.state.doc).text === base) {
+                  const { from, to } = richEditor.state.selection;
+                  offset = richSource.current.sourceRange(richEditor.state.doc, from, to)?.start;
+                }
+                if (offset === undefined || !Number.isFinite(offset)) return { at: base.length, base, identity: documentIdentity.current };
+                const block = markdownContext(base).root.children.find(node => {
+                  const position = node.position;
+                  return position && position.start.offset! <= offset! && position.end.offset! >= offset!;
+                });
+                return { at: block?.position?.end.offset ?? base.length, base, identity: documentIdentity.current };
+              }} onInsert={(url, label, placement, nearby) => {
+                const description = label.replace(/[\\[\]]/g, '\\$&');
+                const current = session.getSnapshot();
+                if (current.composing || placement.base !== current.markdown || placement.identity !== documentIdentity.current) return false;
+                const at = nearby ? placement.at : current.markdown.length;
+                const before = current.markdown.slice(0, at);
+                const after = current.markdown.slice(at);
+                const newline = current.markdown.match(/\r\n|\r|\n/)?.[0] ?? '\n';
+                const next = before + (before ? newline + newline : '') + `![${description}](${url})` + (after ? newline + newline + after : newline);
+                if (richEditor && richSource.current && replaceMarkdown(richEditor, richSource.current, current.markdown, next, false, reading)) {
+                  setRetainHistory(true);
+                  return true;
+                }
+                return setMarkdown(next, 'toolbar');
+              }} />}
+              {reading && !oversized && <ReaderOutline key={sourceFile?.sourceName ?? settings.title} markdown={markdown} preview={preview} fileName={sourceFile?.sourceName} />}
+              {reading && !oversized && !platform.readOnly && /\[[ xX]\]/.test(markdown) && <ReaderTasks markdown={markdown} onToggle={(expected, offset, marker, checked) => {
+                const state = session.getSnapshot();
+                if (state.composing || state.markdown !== expected || expected[offset] !== marker || !richSource.current || !richEditor) return;
+                const next = expected.slice(0, offset) + (checked ? 'x' : ' ') + expected.slice(offset + 1);
+                if (replaceMarkdown(richEditor, richSource.current, expected, next, false, true)) setRetainHistory(true);
+              }} />}
+              {reading && !oversized && <ReaderAppearanceControl appearance={readingAppearance} onChange={setReadingAppearance} />}
+              {reading && !oversized && <Button ref={findInReading} variant="ghost" size="sm" onClick={() => setSearch({ action: 'find', rich: true, sequence: (search?.sequence ?? 0) + 1 })}>{locale === 'fa' ? 'جست‌وجو' : 'Find'}</Button>}
+              {sourceFile && <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <bdi className="max-w-full break-all text-sm">{sourceFile.sourceName}</bdi>
+                {sourceFile.saveOriginal && <Button size="sm" disabled={diskState === 'saving' || diskText === markdown} onClick={() => { void saveOriginal(); }}>{locale === 'fa' ? 'ذخیره روی فایل اصلی' : 'Save original'}</Button>}
+                <Button variant="outline" size="sm" disabled={busy} onClick={onExportMarkdown}>{locale === 'fa' ? 'ذخیرهٔ کپی' : 'Save a copy'}</Button>
+                <span className="text-sm text-muted-foreground" role="status">{diskState === 'conflict'
+                  ? (locale === 'fa' ? 'فایل در جای دیگری تغییر کرده است.' : 'The original file changed elsewhere.')
+                  : diskState === 'error' ? (locale === 'fa' ? 'ذخیرهٔ فایل انجام نشد. یک کپی ذخیره کنید.' : 'Could not save the original. Save a copy to keep your changes.')
+                  : diskState === 'saving' ? (locale === 'fa' ? 'در حال نوشتن در فایل…' : 'Writing to file…')
+                  : !sourceFile.saveOriginal ? (locale === 'fa' ? 'پیش‌نویس محلی از فایل ورودی' : 'Local draft from imported file')
+                  : diskText === markdown ? (locale === 'fa' ? 'در فایل ذخیره شده' : 'Saved to original')
+                  : (locale === 'fa' ? 'تغییر ذخیره‌نشده در فایل اصلی' : 'Changes pending in original')}</span>
+              </div>}
+            </div>}
             {platform.kind === 'web' && <LocalImageBaseControl model={localImages} />}
 
             {oversized && <div role="alert" className="p-4 text-sm">{locale === 'en' ? 'The complete recovered document exceeds the editing limit. It is preserved here: save a Markdown copy or delete text to return below 500,000 characters. Rich preview is paused.' : 'متن بازیابی‌شده کامل حفظ شده و از حد ویرایش بیشتر است. یک نسخهٔ Markdown ذخیره کن یا با حذف متن آن را به زیر ۵۰۰ هزار نویسه برسان. پیش‌نمایش موقتاً متوقف است.'}</div>}
-            <div className="live-workspace" data-view={mobileView} data-mode={viewMode}>
-            <MobileViewSwitch view={mobileView} onSelect={selectEditingView} />
+            <div className="live-workspace" data-view={reading && !oversized ? "preview" : mobileView} data-mode={viewMode} data-reading={reading && !oversized || undefined}>
+            {!reading && <MobileViewSwitch view={mobileView} onSelect={selectEditingView} />}
             <WorkspacePanels
               instanceId={instanceId}
               combined={viewMode === 'combined'}
@@ -411,14 +646,15 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
                 <section id={elementId("edit-panel")} className="editing-pane" aria-labelledby={elementId("edit-heading")} onPointerDownCapture={onSourceFocus}>
                   <div className="pane-heading"><h2 id={elementId("edit-heading")}><Code2 size="1.0625rem" /> {t("ویرایش متن")}</h2><span>Markdown</span></div>
                   <SourceToolbar readOnly={readOnly} canRestore={previous !== null} onWrap={onWrap} onRestore={onRestore} />
-                  <FieldGroup className="gap-0"><Field className="gap-0"><FieldLabel htmlFor={elementId("markdown-source")} className="sr-only">{t("متن Markdown")}</FieldLabel><MarkdownSourceEditor id={elementId("markdown-source")} editorRef={editor} value={sourceMarkdown} direction={settings.direction} onFocus={onSourceFocus} onChange={setMarkdown} onCompositionChange={onCompositionChange} diff={diffSide} readOnly={readOnly} searching={!!search} linkedSelection={linkedSelection} /></Field></FieldGroup>
+                  <FieldGroup className="gap-0"><Field className="gap-0"><FieldLabel htmlFor={elementId("markdown-source")} className="sr-only">{t("متن Markdown")}</FieldLabel><MarkdownSourceEditor id={elementId("markdown-source")} editorRef={editor} value={sourceMarkdown} direction={settings.direction} onFocus={onSourceFocus} onChange={value => setMarkdown(current => applyTextareaEdit(current, value))} onCompositionChange={onCompositionChange} diff={diffSide} readOnly={readOnly} searching={!!search} linkedSelection={linkedSelection} /></Field></FieldGroup>
                 </section>
               }
               preview={
                 <section id={elementId("preview-pane")} className="preview-pane" aria-labelledby={elementId("preview-heading")}>
                   <div className="pane-heading"><h2 id={elementId("preview-heading")}><BookOpen size="1.0625rem" /> {t("پیش‌نمایش")}</h2></div>
-                  <div ref={preview} id={elementId("preview-panel")} className="preview-panel" aria-busy={previewMarkdown !== markdown} onFocusCapture={onPreviewFocus} onPointerDownCapture={onPreviewFocus}>
-                    {!oversized && <EditablePreview retainExternalHistory={retainHistory} markdown={previewMarkdown} direction={settings.direction} fontFamily={settings.fontFamily} fontSize={settings.fontSize} onChange={updateFromPreview} onStartWriting={focusEditor} onCompositionChange={onCompositionChange} onRejected={onRichRejected} diff={diffSide} readOnly={readOnly} resolveImage={platform.resolveImage ?? localImages.resolveImage} openLink={platform.openLink} showReadOnlyToolbar={embedded} onEditor={onRichEditor} />}
+                  <div ref={preview} id={elementId("preview-panel")} className="preview-panel" data-reading-palette={reading ? readingAppearance.palette : undefined}
+                    style={reading ? { lineHeight: readingAppearance.spacing } : undefined} aria-busy={previewMarkdown !== markdown} onFocusCapture={onPreviewFocus} onPointerDownCapture={onPreviewFocus}>
+                    {!oversized && <EditablePreview retainExternalHistory={retainHistory} markdown={previewMarkdown} direction={settings.direction} fontFamily={settings.fontFamily} fontSize={reading ? settings.fontSize * readingAppearance.scale / 100 : settings.fontSize} onChange={updateFromPreview} onStartWriting={focusEditor} onCompositionChange={onCompositionChange} onRejected={onRichRejected} diff={diffSide} readOnly={readOnly} resolveImage={platform.resolveImage ?? localImages.resolveImage} openLink={platform.openLink} showReadOnlyToolbar={embedded} onEditor={onRichEditor} />}
                   </div>
                 </section>
               }
@@ -447,11 +683,18 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
 
       <input className="sr-only" ref={input} type="file" accept=".md,.markdown,.txt,text/plain,text/markdown" onChange={async e => {
         const file = e.target.files?.[0];
-        if (file) {
-          if (file.size > 2_000_000) { setNotice({ text: t("حجم فایل برای این نسخه بیش از حد بزرگ است."), error: true }); }
-          else { const text = await file.text(); if (setMarkdown(text, 'import')) { setPrevious(markdown); update('title', file.name.replace(/\.(md|markdown|txt)$/i, '')); } }
-        }
         e.target.value = '';
+        if (!file) return;
+        try {
+          if (file.size > MAX_TEXT_FILE_BYTES) {
+            setNotice({ text: t("حجم فایل برای این نسخه بیش از حد بزرگ است."), error: true });
+            return;
+          }
+          const { text } = decodeTextFile(new Uint8Array(await file.arrayBuffer()));
+          openDocument({ name: file.name.replace(/\.(md|markdown|mdown|mkd|txt)$/i, '').slice(0, 90), text }, false);
+        } catch {
+          setNotice({ text: t("باز کردن فایل انجام نشد. یک فایل متنی یا Markdown انتخاب کن."), error: true });
+        }
       }} />
 
       {(!embedded || instanceId === 'modified') && <Toaster dir={dir} position="bottom-center" theme={displayTheme.resolvedTheme} closeButton

@@ -22,3 +22,12 @@ describe('editor search', () => {
     expect(linePosition('abc', 0, 0)).toBe(0);
   });
 });
+
+import { findPersianText } from './editor-search';
+
+it('maps Persian spelling and optional joiner equivalence back to original offsets', () => {
+  const text = '🙂 كِتاب‌ها، كتاب';
+  expect(findPersianText(text, 'کتاب')).toEqual([{ from: 3, to: 8 }, { from: 13, to: 17 }]);
+  expect(findPersianText(text, 'کتابها')).toEqual([]);
+  expect(findPersianText(text, 'کتابها', false, true)).toEqual([{ from: 3, to: 11 }]);
+});
