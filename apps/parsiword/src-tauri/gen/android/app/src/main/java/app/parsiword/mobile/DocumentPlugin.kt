@@ -31,16 +31,88 @@ class SaveDocumentArgs {
 }
 
 @InvokeArg
-class OpenNotebookFileArgs { lateinit var id: String }
+class OpenNotebookFileArgs { lateinit var id: String; var selection: String = "" }
+
+@InvokeArg
+class NotebookJsonArgs { lateinit var body: String; lateinit var selection: String }
+@InvokeArg
+class NotebookSelectionArgs { lateinit var selection: String }
+
+@InvokeArg
+class NativeInkArgs { lateinit var body: String; lateinit var session: String }
+@InvokeArg
+class InkLanguageArgs { lateinit var language: String }
+@InvokeArg
+class RecognizeInkArgs { lateinit var language: String; lateinit var body: String }
+@InvokeArg
+class InkSessionArgs { lateinit var session: String }
+@InvokeArg
+class PrivacyArgs { var enabled: Boolean = false }
 
 @TauriPlugin
 class DocumentPlugin(private val activity: Activity) : Plugin(activity) {
     private val resolver = activity.contentResolver
     private val savedSources = activity.getSharedPreferences("document-sources-v1", android.content.Context.MODE_PRIVATE)
-    private var notebookDurable = false
+    private val notebooks = NotebookSessions<NotebookOps>()
     private val sources = LinkedHashMap<String, Uri>()
-    private val notebookFiles = HashMap<String, Pair<Uri, Boolean>>()
     private val io = Executors.newSingleThreadExecutor()
+
+    @Command
+    fun captureInk(invoke: Invoke) {
+        io.execute { try {
+            val args = invoke.parseArgs(NativeInkArgs::class.java); require(args.session.length in 1..220)
+            val strokes = InkData.parse(args.body)
+            val session = inkSession(args.session)
+            val token = session
+            File(activity.cacheDir, "ink-$token.json").writeText(strokes.toString())
+            activity.runOnUiThread { startActivityForResult(invoke, Intent(activity, InkActivity::class.java).putExtra("token", token).putExtra("session", session), "inkCaptured") }
+        } catch (_: Exception) { invoke.reject("INK_INVALID") } }
+    }
+    @ActivityCallback
+    fun inkCaptured(invoke: Invoke, result: ActivityResult) {
+        io.execute {
+            var input: File? = null
+            try {
+                val args = invoke.parseArgs(NativeInkArgs::class.java)
+                val session = inkSession(args.session)
+                input = File(activity.cacheDir, "ink-$session.json")
+                if (result.resultCode != Activity.RESULT_OK) { invoke.resolve(JSObject()); return@execute }
+                require(result.data?.getStringExtra("token") == session)
+                val file = File(activity.filesDir, "native-ink/$session.json")
+                val strokes = InkData.parse(file.readText())
+                invoke.resolve(JSObject().apply { put("strokes", JSArray(strokes.toString())) })
+            } catch (_: Exception) { invoke.reject("INK_INVALID") }
+            finally { input?.delete() }
+        }
+    }
+    private fun inkSession(value: String): String {
+        require(value.length in 1..220)
+        return java.security.MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
+    }
+    @Command
+    fun removeInk(invoke: Invoke) { io.execute { try {
+        val session = inkSession(invoke.parseArgs(InkSessionArgs::class.java).session)
+        val file = File(activity.filesDir, "native-ink/$session.json")
+        android.util.AtomicFile(file).delete()
+        check(!file.exists() && !File(file.path + ".bak").exists())
+        File(activity.cacheDir, "ink-$session.json").let { if (it.exists()) check(it.delete()) }
+        invoke.resolve()
+    } catch (_: Exception) { invoke.reject("INK_REMOVE_FAILED") } } }
+    @Command
+    fun downloadInkModel(invoke: Invoke) { InkRecognition.download(invoke, invoke.parseArgs(InkLanguageArgs::class.java).language) }
+    @Command
+    fun recognizeInk(invoke: Invoke) { io.execute { val args = invoke.parseArgs(RecognizeInkArgs::class.java); InkRecognition.recognize(invoke, args.language, args.body) } }
+    @Command
+    fun screenPrivacy(invoke: Invoke) {
+        activity.runOnUiThread { try {
+            val enabled = invoke.parseArgs(PrivacyArgs::class.java).enabled
+            if (enabled) activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) else activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            check(activity.getSharedPreferences("privacy-v1", android.content.Context.MODE_PRIVATE).edit().putBoolean("secure", enabled).commit())
+            invoke.resolve()
+        } catch (_: Exception) { invoke.reject("PRIVACY_FAILED") } }
+    }
+    @Command
+    fun privacyState(invoke: Invoke) { invoke.resolve(JSObject().apply { put("enabled", activity.getSharedPreferences("privacy-v1", android.content.Context.MODE_PRIVATE).getBoolean("secure", false)) }) }
 
     @Command
     fun pick(invoke: Invoke) {
@@ -103,42 +175,17 @@ class DocumentPlugin(private val activity: Activity) : Plugin(activity) {
                 if (data.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0) {
                     runCatching { resolver.takePersistableUriPermission(uri, flags) }
                 }
-                notebookDurable = persisted(uri)
-                val root = DocumentsContract.getTreeDocumentId(uri)
+                val notebookDurable = persisted(uri)
                 val writable = data.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0
-                val name = resolver.query(DocumentsContract.buildDocumentUriUsingTree(uri, root),
-                    arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
-                    if (it.moveToFirst()) it.getString(0) else null
-                } ?: "Notebook"
-                val files = JSArray()
-                notebookFiles.clear()
-                var visited = 0
-                fun scan(parent: String, path: String, depth: Int) {
-                    if (depth > 8 || visited >= 2000) return
-                    val children = DocumentsContract.buildChildDocumentsUriUsingTree(uri, parent)
-                    val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                        DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
-                    val directories = mutableListOf<Pair<String, String>>()
-                    resolver.query(children, columns, null, null, null)?.use { cursor ->
-                        while (visited < 2000 && cursor.moveToNext()) {
-                            visited++
-                            val child = cursor.getString(0) ?: continue
-                            val label = cursor.getString(1) ?: continue
-                            if (label.startsWith(".")) continue
-                            val relative = path + label
-                            if (cursor.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) {
-                                directories.add(child to relative)
-                            } else if (relative.substringAfterLast('.', "").lowercase() in supportedExtensions) {
-                                val id = UUID.randomUUID().toString()
-                                notebookFiles[id] = DocumentsContract.buildDocumentUriUsingTree(uri, child) to writable
-                                files.put(JSObject().apply { put("id", id); put("path", relative) })
-                            }
-                        }
-                    }
-                    for ((child, relative) in directories) scan(child, "$relative/", depth + 1)
+                val selected = NotebookOps(activity, uri, writable, notebookDurable) { before, after ->
+                    sources.entries.filter { it.value == before }.forEach { it.setValue(after) }
+                    val editor = savedSources.edit()
+                    savedSources.all.entries.filter { it.value == before.toString() }.forEach { editor.putString(it.key, after.toString()) }
+                    editor.commit()
                 }
-                scan(root, "", 0)
-                invoke.resolve(JSObject().apply { put("name", name); put("files", files) })
+                val (selection, listing) = notebooks.select(selected) { it.scan(JSONObject()) }
+                listing.put("selection", selection)
+                invoke.resolve(listing)
             } catch (_: Exception) {
                 invoke.reject("FILE_OPEN_FAILED")
             }
@@ -149,13 +196,27 @@ class DocumentPlugin(private val activity: Activity) : Plugin(activity) {
     fun openNotebookFile(invoke: Invoke) {
         io.execute {
             try {
-                val (uri, writable) = notebookFiles[invoke.parseArgs(OpenNotebookFileArgs::class.java).id] ?: error("Unknown document")
-                invoke.resolve(open(uri, writable, notebookDurable))
+                val args = invoke.parseArgs(OpenNotebookFileArgs::class.java)
+                val current = notebooks.resolve(args.selection)
+                val file = current.entry(args.id)
+                require(!file.directory)
+                invoke.resolve(open(file.uri, current.writable, current.durable))
             } catch (_: Exception) {
                 invoke.reject("FILE_OPEN_FAILED")
             }
         }
     }
+
+    @Command
+    fun scanNotebook(invoke: Invoke) { io.execute { try { val args = invoke.parseArgs(NotebookJsonArgs::class.java); invoke.resolve(notebooks.resolve(args.selection).scan(JSONObject(args.body))) } catch (_: Exception) { invoke.reject("FILE_OPEN_FAILED") } } }
+    @Command
+    fun cancelNotebookScan(invoke: Invoke) { runCatching { notebooks.resolve(invoke.parseArgs(NotebookSelectionArgs::class.java).selection).cancelled = true }; invoke.resolve() }
+    @Command
+    fun mutateNotebook(invoke: Invoke) { io.execute { try { val args = invoke.parseArgs(NotebookJsonArgs::class.java); invoke.resolve(notebooks.resolve(args.selection).mutate(JSONObject(args.body))) } catch (_: Exception) { invoke.reject("FILE_SAVE_FAILED") } } }
+    @Command
+    fun notebookInfo(invoke: Invoke) { io.execute { try { val args = invoke.parseArgs(OpenNotebookFileArgs::class.java); invoke.resolve(notebooks.resolve(args.selection).info(args.id)) } catch (_: Exception) { invoke.reject("FILE_OPEN_FAILED") } } }
+    @Command
+    fun readNotebookFile(invoke: Invoke) { io.execute { try { val args = invoke.parseArgs(OpenNotebookFileArgs::class.java); val file = notebooks.resolve(args.selection).entry(args.id); require(!file.directory); invoke.resolve(payload(file.name, read(file.uri))) } catch (_: Exception) { invoke.reject("FILE_OPEN_FAILED") } } }
 
     @Command
     fun next(invoke: Invoke) {

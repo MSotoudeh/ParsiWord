@@ -8,6 +8,31 @@ function memory() {
 }
 const draft = (docId: string, markdown = 'متن فارسی') => ({ docId, markdown, settings: { ...defaultSettings, title: 'هم‌نام' } });
 describe('transactional document library', () => {
+  it('keeps editable ink through restart and remaps restored ink to a fresh document', async () => {
+    const storage = memory(), factory = new IDBFactory();
+    let library = await DocumentLibrary.open(factory, storage);
+    const ink = { version: 1 as const, id: 'sketch', label: 'قلم', modified: 1, preview: 'data:image/png;base64,AAAA', anchor: null, strokes: [] };
+    await library.saveInk('original', ink, draft('original'));
+    library.close(); library = await DocumentLibrary.open(factory, storage);
+    expect(await library.listInk('original')).toEqual([ink]);
+    await library.restoreDocuments([{ ...draft('original', 'کپی'), ink: [ink] }]);
+    const copy = (await library.list()).find(item => item.docId !== 'original')!;
+    expect(copy.markdown).toBe('کپی');
+    expect(await library.listInk(copy.docId)).toEqual([ink]);
+    await library.removeInk('original', 'sketch');
+    expect(await library.listInk(copy.docId)).toEqual([ink]);
+    expect((await library.document('original'))?.markdown).toBe('متن فارسی');
+    library.close();
+  });
+  it('rejects duplicate ink before beginning an import transaction', async () => {
+    const library = await DocumentLibrary.open(new IDBFactory(), memory());
+    const ink = { version: 1 as const, id: 'sketch', label: 'قلم', modified: 1, preview: 'data:image/png;base64,AAAA', anchor: null, strokes: [] };
+    await expect(library.restoreDocuments([{ ...draft('a'), ink: [ink, ink] }])).rejects.toThrow('PACKAGE_INVALID');
+    expect(await library.list()).toHaveLength(0);
+    await library.restoreDocuments([draft('a')]);
+    expect(await library.list()).toHaveLength(1);
+    library.close();
+  });
   it('migrates empty and oversized drafts copy-first, once, and preserves recovery IDs', async () => {
     const storage = memory(), factory = new IDBFactory();
     storage.setItem('parsiword-draft-v1', JSON.stringify({ markdown: '', settings: defaultSettings }));

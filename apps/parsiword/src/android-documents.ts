@@ -1,10 +1,30 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { NotebookFolder, NotebookFile, OpenedMarkdown } from '@parsiword/core/host';
 import { decodeTextFile, encodeTextFile } from '@parsiword/core/document';
+import { validateInk, type InkStroke } from '@parsiword/core/host';
 
 type Payload = { newNote?: boolean; id?: string; durable?: boolean; writable?: boolean; name?: string; body?: string };
 
 export const isAndroidHost = () => isTauri() && /Android/i.test(navigator.userAgent);
+
+export const androidInk = {
+  clear: async (session: string) => { await invoke('android_remove_ink', { session }); },
+  capture: async (strokes: InkStroke[], session: string) => {
+    const result = await invoke<{ strokes?: unknown }>('android_capture_ink', { body: JSON.stringify(strokes), session });
+    if (!result.strokes) return null;
+    return validateInk({ version: 1, id: 'native', label: '', preview: 'data:image/png;base64,AAAA', anchor: null, modified: Date.now(), strokes: result.strokes }).strokes;
+  },
+  download: async (language: 'fa' | 'en') => { await invoke('android_download_ink_model', { language }); },
+  recognize: async (strokes: InkStroke[], language: 'fa' | 'en') => {
+    const { candidates } = await invoke<{ candidates: unknown }>('android_recognize_ink', { body: JSON.stringify(strokes), language });
+    if (!Array.isArray(candidates) || candidates.length > 5 || candidates.some(text => typeof text !== 'string' || text.length > 10000)) throw new Error('INK_INVALID');
+    return candidates as string[];
+  },
+};
+export const androidPrivacy = {
+  get: async () => (await invoke<{ enabled: boolean }>('android_privacy_state')).enabled,
+  set: async (enabled: boolean) => { await invoke('android_screen_privacy', { enabled }); },
+};
 
 function documentFrom({ id, durable, writable, name, body, newNote }: Payload): OpenedMarkdown | null {
   if (newNote) return { name: /^fa/i.test(document.documentElement.lang) ? 'یادداشت سریع' : 'Quick note', text: '', startEditing: true };
@@ -70,12 +90,20 @@ export function subscribeAndroidDocuments(listener: (file: OpenedMarkdown) => vo
 }
 
 export async function pickAndroidNotebook(): Promise<NotebookFolder | null> {
-  const { name, files } = await invoke<{ name?: string; files?: NotebookFile[] }>('pick_android_notebook');
-  if (!name || !files) return null;
+  const { name, files, limited, writable, selection } = await invoke<{ name?: string; files?: NotebookFile[]; limited?: boolean; writable?: boolean; selection?: string }>('pick_android_notebook');
+  if (!name || !files || !selection) return null;
   return {
-    name,
-    files,
-    open: async id => documentFrom(await invoke<Payload>('open_android_notebook_file', { id })),
+    name, files, limited,
+    refresh: async (options, signal) => {
+      const abort = () => { void invoke('android_notebook_cancel', { selection }).catch(() => undefined); };
+      signal.addEventListener('abort', abort, { once: true });
+      try { return await invoke<{ files: NotebookFile[]; limited: boolean }>('android_notebook_scan', { body: JSON.stringify(options), selection }); }
+      finally { signal.removeEventListener('abort', abort); }
+    },
+    read: async id => { const payload = await invoke<Payload>('android_notebook_read', { id, selection }); if (!payload.body) return ''; return decodeTextFile(Uint8Array.from(atob(payload.body), char => char.charCodeAt(0))).text; },
+    info: id => invoke('android_notebook_info', { id, selection }),
+    ...(writable ? { mutate: async (command: import('@parsiword/core/host').NotebookMutation) => (await invoke<{ results: import('@parsiword/core/host').NotebookMutationResult[] }>('android_notebook_mutate', { body: JSON.stringify(command), selection })).results } : {}),
+    open: async id => documentFrom(await invoke<Payload>('open_android_notebook_file', { id, selection })),
   };
 }
 

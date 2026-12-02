@@ -1,4 +1,4 @@
-import { newDocumentId } from '@parsiword/core/host';
+import { newDocumentId, validateInk, validateInkCollection, type InkRecord } from '@parsiword/core/host';
 import { normalizeSettings, isExportSettings, type ExportSettings } from '@parsiword/core/document';
 
 export type LocalDocument = {
@@ -34,16 +34,18 @@ function result<T>(request: IDBRequest<T>): Promise<T> {
 /** IndexedDB transactions are the authority; the synchronous journal protects pagehide writes. */
 export class DocumentLibrary {
   private sources = new Map<string, SourceBinding>();
+  private inkQueue = Promise.resolve();
   private bindingQueue = Promise.resolve();
   private queue = Promise.resolve();
   private constructor(private db: IDBDatabase, private storage: Storage) {}
   static async open(factory: IDBFactory, storage: Storage, name = 'parsiword-documents') {
-    const request = factory.open(name, 2);
+    const request = factory.open(name, 3);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains('documents')) db.createObjectStore('documents', { keyPath: 'docId' });
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta');
       if (!db.objectStoreNames.contains('sources')) db.createObjectStore('sources', { keyPath: 'sourceId' });
+      if (!db.objectStoreNames.contains('ink')) db.createObjectStore('ink', { keyPath: ['docId', 'id'] }).createIndex('document', 'docId');
     };
     const db = await result(request);
     db.onversionchange = () => db.close();
@@ -115,6 +117,42 @@ export class DocumentLibrary {
     await done;
     this.sources.set(binding.sourceId, binding);
     return binding;
+  }
+  async listInk(docId: string): Promise<InkRecord[]> { await this.inkQueue; return this.readInk(docId); }
+  private async readInk(docId: string): Promise<InkRecord[]> {
+    const values: unknown[] = await result(this.db.transaction('ink').objectStore('ink').index('document').getAll(docId));
+    return values.flatMap(value => { try { return [validateInk(value)]; } catch { return []; } }).sort((a, b) => b.modified - a.modified);
+  }
+  saveInk(docId: string, input: InkRecord, fallback: { markdown: string; settings: ExportSettings }) {
+    const task = this.inkQueue.catch(() => undefined).then(() => this.writeInk(docId, input, fallback));
+    this.inkQueue = task.then(() => undefined, () => undefined); return task;
+  }
+  private async writeInk(docId: string, input: InkRecord, fallback: { markdown: string; settings: ExportSettings }) {
+    const record = validateInk(input);
+    const previous = await this.readInk(docId);
+    if (previous.length >= 100 && !previous.some(item => item.id === record.id) || previous.filter(item => item.id !== record.id).reduce((sum, item) => sum + JSON.stringify(item).length, 0) + JSON.stringify(record).length > 16 * 1024 * 1024) throw new Error('INK_LIMIT');
+    if (JSON.stringify(record).length > 4 * 1024 * 1024 || !isExportSettings(fallback.settings)) throw new Error('INK_LIMIT');
+    const tx = this.db.transaction(['documents', 'ink'], 'readwrite');
+    const done = completed(tx);
+    tx.objectStore('ink').put({ ...record, docId });
+    const get = tx.objectStore('documents').get(docId);
+    get.onsuccess = () => { if (!get.result) tx.objectStore('documents').add({ ...fallback, schema: 1, docId, revision: 1, updatedAt: Date.now() }); };
+    await done;
+  }
+  removeInk(docId: string, id: string) {
+    const task = this.inkQueue.catch(() => undefined).then(async () => {
+    const tx = this.db.transaction('ink', 'readwrite'); const done = completed(tx);
+    tx.objectStore('ink').delete([docId, id]); await done;
+    }); this.inkQueue = task.then(() => undefined, () => undefined); return task;
+  }
+  async restoreDocuments(documents: { markdown: string; settings: ExportSettings; ink?: InkRecord[] }[]): Promise<void> {
+    if (!documents.length || documents.length > 200 || documents.some(doc => typeof doc.markdown !== 'string' || doc.markdown.length > 2000004 || !isExportSettings(doc.settings))) throw new Error('PACKAGE_INVALID');
+    await this.queue;
+    const restored = documents.map(document => ({ document, ink: validateInkCollection(document.ink ?? []) }));
+    const tx = this.db.transaction(['documents', 'ink'], 'readwrite');
+    const done = completed(tx);
+    for (const { document, ink } of restored) { const docId = newDocumentId(); tx.objectStore('documents').add({ markdown: document.markdown, settings: document.settings, schema: 1, docId, revision: 1, updatedAt: Date.now(), openedAt: Date.now(), openCount: 0 }); for (const record of ink) tx.objectStore('ink').add({ ...record, docId }); }
+    await done;
   }
   setFavorite(id: string, value: boolean) { return this.metadata(id, previous => ({ ...previous, favorite: value })); }
   markOpened(id: string) { return this.metadata(id, previous => ({ ...previous, openedAt: Date.now(), openCount: (previous.openCount ?? 0) + 1 })); }

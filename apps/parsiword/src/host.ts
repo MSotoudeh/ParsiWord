@@ -5,7 +5,7 @@ import { configureHost, editorHost, newDocumentId, LlmError, type LlmHttpRespons
 import { ParsiWordError } from '@parsiword/core/errors';
 import { openMarkdown, saveNativeBytes } from './files';
 import { loadDraft, persistDraft } from './drafts';
-import { listAndroidFileRecoveries, openAndroidFileRecovery, isAndroidHost, pickAndroidDocument, pickAndroidNotebook, subscribeAndroidDocuments } from './android-documents';
+import { androidInk, androidPrivacy, listAndroidFileRecoveries, openAndroidFileRecovery, isAndroidHost, pickAndroidDocument, pickAndroidNotebook, subscribeAndroidDocuments } from './android-documents';
 import { hasEditableFilePicker, hasNotebookPicker, openEditableFile, openWebNotebook } from './source-files';
 import { version } from '../package.json';
 
@@ -18,7 +18,7 @@ configureHost({
   nativeFonts: isTauri(),
   ...(isTauri() ? {
     openMarkdown: isAndroidHost() ? pickAndroidDocument : openMarkdown,
-    ...(isAndroidHost() ? { subscribeIncomingFile: subscribeAndroidDocuments, openNotebook: pickAndroidNotebook } : {}),
+    ...(isAndroidHost() ? { subscribeIncomingFile: subscribeAndroidDocuments, openNotebook: pickAndroidNotebook, captureNativeInk: androidInk.capture, clearNativeInk: androidInk.clear, handwriting: androidInk, screenPrivacy: androidPrivacy } : {}),
     saveBytes: saveNativeBytes,
     requestLlm: async (request, signal) => {
       if (signal.aborted) throw new LlmError('cancelled');
@@ -65,6 +65,8 @@ export const hostReady = (async () => {
         subscribeIncomingFile: (listener, onError) => subscribeAndroidDocuments(file => { void sources.android(file).then(result => { if (result) listener(result); }).catch(onError); }, onError),
       } : {}),
       localDocuments: () => library.list(),
+      ink: { list: id => library.listInk(id), save: (id, record, fallback) => library.saveInk(id, record, fallback), remove: (id, ink) => library.removeInk(id, ink) },
+      restoreDocuments: documents => library.restoreDocuments(documents),
       preserveDraft: draft => library.save({ ...draft, docId: newDocumentId() }),
       persistDraft: draft => library.save({ ...draft, docId: draft.docId ?? newDocumentId() }),
     });

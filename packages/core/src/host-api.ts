@@ -11,3 +11,7 @@ export * from './markdown-link';
 export * from './appearance';
 
 export { LlmError, type LlmHttpResponse } from './llm-api';
+
+export { notebookPath, notebookOptions, defaultNotebookScan, type NotebookScanOptions, type NotebookMutation, type NotebookMutationResult } from './notebook';
+
+export { validateInk, validateInkCollection, type InkRecord, type InkStroke } from './ink-model';

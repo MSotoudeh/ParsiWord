@@ -4,6 +4,11 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { editorHost, newDocumentId, type DocumentComparison, type EditorHost, type DocumentViewMode, type OpenedMarkdown } from './host';
 import type { Editor } from '@tiptap/react';
 import { DraftShelf, readArchivedDrafts, writeArchivedDrafts, type ArchivedDraft } from './DraftShelf';
+import { SpecialDocument } from './SpecialDocument';
+import { detectTextFormat, textFormats, type TextFormat } from './text-formats';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { TextTools } from './TextTools';
+import { WorkspaceTransfer } from './WorkspaceTransfer';
 import { FileRecoveries } from './FileRecoveries';
 import { FileConflictDialog, type FileConflict } from './FileConflictDialog';
 import { LlmApiDialog } from './LlmApiDialog';
@@ -12,6 +17,7 @@ import { proposedMarkdown, type AiEditSnapshot } from './ai-edit';
 import { LocalDocuments } from './LocalDocuments';
 import { NotebookDialog } from './NotebookDialog';
 import { InkPad } from './InkPad';
+import { ScreenPrivacy } from './ScreenPrivacy';
 import { ReaderAppearanceControl, loadReaderAppearance } from './ReaderAppearance';
 import { ReaderTasks } from './ReaderTasks';
 import { ReaderOutline } from './ReaderOutline';
@@ -85,6 +91,12 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
   const [sourceFile, setSourceFile] = useState<OpenedMarkdown | null>(initialFile);
   const [fileConflict, setFileConflict] = useState<FileConflict | null>(null);
   const [sourceBusy, setSourceBusy] = useState(false);
+  const [format, setFormat] = useState<TextFormat>(() => detectTextFormat(platform.initial?.sourceName ?? ''));
+  useEffect(() => {
+    let next = detectTextFormat(sourceFile?.sourceName ?? '');
+    try { const saved = localStorage.getItem(`parsiword-format:${docId}`); if (textFormats.includes(saved as TextFormat)) next = saved as TextFormat; } catch { /* Use detection. */ }
+    setFormat(next);
+  }, [docId, sourceFile?.sourceName]);
   const [diskText, setDiskTextState] = useState<string | null>(platform.initial?.diskText ?? null);
   const diskTextRef = useRef(diskText);
   const setDiskText = (text: string | null) => { diskTextRef.current = text; setDiskTextState(text); };
@@ -639,13 +651,20 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
           <Button variant="ghost" disabled={readOnly} onClick={() => platform.command?.('redo')}>Redo</Button>
         </nav>}
         {!embedded && comparison && diff && <DiffToolbar comparison={comparison} diff={diff} index={changeIndex} onNavigate={index => platform.navigateComparison?.(index)} />}
-        {search && <EditorSearch request={search} markdown={markdown} source={editor} rich={richEditor} readOnly={readOnly} reading={reading} instanceId={instanceId} onChange={setMarkdown} onClose={() => { setSearch(null); if (reading) findInReading.current?.focus({ preventScroll: true }); }} />}
+        {search && <EditorSearch request={{ ...search, rich: format === 'markdown' && search.rich }} markdown={markdown} source={editor} rich={format === 'markdown' ? richEditor : null} readOnly={readOnly} reading={reading && format === 'markdown'} instanceId={instanceId} onChange={setMarkdown} onClose={() => { setSearch(null); if (reading) findInReading.current?.focus({ preventScroll: true }); }} />}
         <IntroControls direction={settings.direction} onDirectionChange={onDirectionChange} />
 
         <div className="workspace">
           <section className="document-panel" aria-label={t("ویرایش سند")}>
             {controlsTarget ? createPortal(documentHeading, controlsTarget) : documentHeading}
             {!embedded && platform.kind !== 'vscode' && <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+              {!platform.readOnly && !reading && !oversized && <TextTools capture={() => ({ text: session.getSnapshot().markdown, identity: documentIdentity.current })} apply={(base, next) => {
+                if (documentIdentity.current !== base.identity || session.getSnapshot().markdown !== base.text || session.getSnapshot().composing || !richEditor || !richSource.current) return false;
+                if (!replaceMarkdown(richEditor, richSource.current, base.text, next)) return false;
+                setRetainHistory(true); return true;
+              }} />}
+              <Select value={format} onValueChange={value => { setFormat(value as TextFormat); try { localStorage.setItem(`parsiword-format:${docId}`, value); } catch { /* Apply for this session. */ } }}><SelectTrigger className="w-auto min-w-32" aria-label={locale === 'fa' ? 'نمایش به‌صورت' : 'View as'}><SelectValue /></SelectTrigger><SelectContent>{textFormats.map(item => <SelectItem key={item} value={item}>{item === 'todo' ? 'todo.txt' : item}</SelectItem>)}</SelectContent></Select>
+              <WorkspaceTransfer host={platform} current={() => ({ ...session.snapshot(), docId: activeDocId.current })} />
               {platform.listFileRecoveries && platform.openFileRecovery && <FileRecoveries list={platform.listFileRecoveries} openFile={platform.openFileRecovery} onOpen={file => openDocument(file, false)} />}
               {platform.localDocuments && <LocalDocuments favorite={platform.setDocumentFavorite} currentDocId={docId} list={platform.localDocuments} onOpen={file => openDocument(file, false)} />}
               {archived.length > 0 && <DraftShelf drafts={archived} onOpen={draft => openDocument({ name: draft.title, text: draft.markdown }, false)}
@@ -660,7 +679,21 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
               }}>{reading ? (locale === 'fa' ? 'ویرایش' : 'Edit') : (locale === 'fa' ? 'مطالعه' : 'Read')}</Button>}
               {!oversized && !platform.readOnly && <LlmApiDialog capture={captureAi} apply={applyAi} transport={platform.requestLlm} />}
               {!oversized && <ConnectorDialog capture={captureAi} apply={applyAi} />}
-              {!platform.readOnly && !oversized && <InkPad capturePlacement={() => {
+              {platform.screenPrivacy && <ScreenPrivacy service={platform.screenPrivacy} />}
+              {!platform.readOnly && !oversized && <InkPad key={docId} docId={docId} context={() => session.snapshot()} store={platform.ink} nativeCapture={platform.captureNativeInk} clearNative={platform.clearNativeInk} handwriting={platform.handwriting} onInsertText={(text, placement, nearby) => {
+                const current = session.getSnapshot();
+                if (current.composing || current.markdown !== placement.base || placement.identity !== documentIdentity.current) return false;
+                const at = nearby ? placement.at : current.markdown.length;
+                const newline = current.markdown.match(/\r\n|\r|\n/)?.[0] ?? '\n';
+                const next = current.markdown.slice(0, at) + (at ? newline + newline : '') + text.replace(/\r\n|\r|\n/g, newline) + (at < current.markdown.length ? newline + newline : '') + current.markdown.slice(at);
+                if (richEditor && richSource.current && replaceMarkdown(richEditor, richSource.current, current.markdown, next, false, reading)) { setRetainHistory(true); return true; }
+                return setMarkdown(next, 'toolbar');
+              }} locate={offset => {
+                const panel = preview.current;
+                const blocks = [...panel?.querySelectorAll<HTMLElement>('[data-source-start]') ?? []];
+                const target = blocks.find((block, index) => Number(block.dataset.sourceStart) <= offset && (!blocks[index + 1] || Number(blocks[index + 1].dataset.sourceStart) > offset));
+                target?.scrollIntoView({ block: 'center' });
+              }} capturePlacement={() => {
                 const base = session.getSnapshot().markdown;
                 let offset: number | undefined;
                 if (reading) {
@@ -677,13 +710,13 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
                   const { from, to } = richEditor.state.selection;
                   offset = richSource.current.sourceRange(richEditor.state.doc, from, to)?.start;
                 }
-                if (offset === undefined || !Number.isFinite(offset)) return { at: base.length, base, identity: documentIdentity.current };
-                const block = markdownContext(base).root.children.find(node => {
+                const blocks = markdownContext(base).root.children;
+                const block = offset === undefined || !Number.isFinite(offset) ? blocks[blocks.length - 1] : blocks.find(node => {
                   const position = node.position;
                   return position && position.start.offset! <= offset! && position.end.offset! >= offset!;
                 });
-                return { at: block?.position?.end.offset ?? base.length, base, identity: documentIdentity.current };
-              }} onInsert={(url, label, placement, nearby) => {
+                return { at: block?.position?.end.offset ?? base.length, blockStart: block?.position?.start.offset ?? 0, base, identity: documentIdentity.current };
+              }} onInsert={(url, label, placement, nearby, previousUrl) => {
                 const description = label.replace(/[\\[\]]/g, '\\$&');
                 const current = session.getSnapshot();
                 if (current.composing || placement.base !== current.markdown || placement.identity !== documentIdentity.current) return false;
@@ -691,14 +724,19 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
                 const before = current.markdown.slice(0, at);
                 const after = current.markdown.slice(at);
                 const newline = current.markdown.match(/\r\n|\r|\n/)?.[0] ?? '\n';
-                const next = before + (before ? newline + newline : '') + `![${description}](${url})` + (after ? newline + newline + after : newline);
+                let next: string;
+                if (previousUrl) {
+                  const position = current.markdown.indexOf(previousUrl);
+                  if (position < 0 || current.markdown.indexOf(previousUrl, position + 1) >= 0) return false;
+                  next = current.markdown.slice(0, position) + url + current.markdown.slice(position + previousUrl.length);
+                } else next = before + (before ? newline + newline : '') + `![${description}](${url})` + (after ? newline + newline + after : newline);
                 if (richEditor && richSource.current && replaceMarkdown(richEditor, richSource.current, current.markdown, next, false, reading)) {
                   setRetainHistory(true);
                   return true;
                 }
                 return setMarkdown(next, 'toolbar');
               }} />}
-              {reading && !oversized && <ReaderOutline key={sourceFile?.sourceName ?? settings.title} markdown={markdown} preview={preview} fileName={sourceFile?.sourceName} docId={docId} />}
+              {reading && format === 'markdown' && !oversized && <ReaderOutline key={sourceFile?.sourceName ?? settings.title} markdown={markdown} preview={preview} fileName={sourceFile?.sourceName} docId={docId} />}
               {reading && !oversized && !platform.readOnly && /\[[ xX]\]/.test(markdown) && <ReaderTasks markdown={markdown} onToggle={(expected, offset, marker, checked) => {
                 const state = session.getSnapshot();
                 if (state.composing || state.markdown !== expected || expected[offset] !== marker || !richSource.current || !richEditor) return;
@@ -744,7 +782,8 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
                   <div className="pane-heading"><h2 id={elementId("preview-heading")}><BookOpen size="1.0625rem" /> {t("پیش‌نمایش")}</h2></div>
                   <div ref={preview} id={elementId("preview-panel")} className="preview-panel" data-reading-palette={reading ? readingAppearance.palette : undefined}
                     style={reading ? { lineHeight: readingAppearance.spacing } : undefined} aria-busy={previewMarkdown !== markdown} onFocusCapture={onPreviewFocus} onPointerDownCapture={onPreviewFocus}>
-                    {!oversized && <EditablePreview retainExternalHistory={retainHistory} markdown={previewMarkdown} direction={settings.direction} fontFamily={settings.fontFamily} fontSize={reading ? settings.fontSize * readingAppearance.scale / 100 : settings.fontSize} onChange={updateFromPreview} onStartWriting={focusEditor} onCompositionChange={onCompositionChange} onRejected={onRichRejected} diff={diffSide} readOnly={readOnly} resolveImage={platform.resolveImage ?? localImages.resolveImage} openLink={platform.openLink} showReadOnlyToolbar={embedded} onEditor={onRichEditor} />}
+                    {!oversized && format !== 'markdown' && <SpecialDocument format={format} source={markdown} name={sourceFile?.sourceName ?? settings.title} host={platform} onChange={(base, next) => session.getSnapshot().markdown === base && !session.getSnapshot().composing && setMarkdown(next)} />}
+                    <div hidden={format !== 'markdown'}>{!oversized && <EditablePreview retainExternalHistory={retainHistory} markdown={previewMarkdown} direction={settings.direction} fontFamily={settings.fontFamily} fontSize={reading ? settings.fontSize * readingAppearance.scale / 100 : settings.fontSize} onChange={updateFromPreview} onStartWriting={focusEditor} onCompositionChange={onCompositionChange} onRejected={onRichRejected} diff={diffSide} readOnly={readOnly || format !== 'markdown'} resolveImage={platform.resolveImage ?? localImages.resolveImage} openLink={platform.openLink} showReadOnlyToolbar={embedded} onEditor={onRichEditor} />}</div>
                   </div>
                 </section>
               }
@@ -771,7 +810,7 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
         </footer>
       </main>
 
-      <input className="sr-only" ref={input} type="file" accept=".md,.markdown,.txt,text/plain,text/markdown" onChange={async e => {
+      <input className="sr-only" ref={input} type="file" accept=".md,.markdown,.mdown,.mkd,.mkdn,.mdwn,.mdtxt,.mdtext,.txt,.csv,.tsv,.org,.adoc,.json,.yaml,.yml,.toml,.ini,.log,.py,.js,.ts,.kt,.java,.rs,.go,.sh,.tex,text/*,application/json" onChange={async e => {
         const file = e.target.files?.[0];
         e.target.value = '';
         if (!file) return;
@@ -781,7 +820,7 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
             return;
           }
           const { text } = decodeTextFile(new Uint8Array(await file.arrayBuffer()));
-          openDocument({ name: file.name.replace(/\.(md|markdown|mdown|mkd|txt)$/i, '').slice(0, 90), text }, false);
+          openDocument({ name: file.name.replace(/\.(md|markdown|mdown|mkd|txt)$/i, '').slice(0, 90), text, sourceName: file.name }, false);
         } catch {
           setNotice({ text: t("باز کردن فایل انجام نشد. یک فایل متنی یا Markdown انتخاب کن."), error: true });
         }

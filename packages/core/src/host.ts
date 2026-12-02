@@ -1,5 +1,7 @@
+import type { InkRecord, InkStroke } from './ink-model';
 import type { ExportSettings } from './document-model';
 import type { LlmTransport } from './llm-api';
+import type { NotebookScanOptions, NotebookMutation, NotebookMutationResult } from './notebook';
 import type { AppearanceSettings } from './appearance';
 
 export type OpenedMarkdown = {
@@ -16,8 +18,14 @@ export type OpenedMarkdown = {
   saveOriginal?: (markdown: string) => Promise<'saved' | 'conflict'>;
 };
 
-export type NotebookFile = { id: string; path: string };
-export type NotebookFolder = { name: string; files: NotebookFile[]; open: (id: string) => Promise<OpenedMarkdown | null> };
+export type NotebookFile = { id: string; path: string; kind?: 'file' | 'directory'; size?: number; modified?: number };
+export type NotebookFolder = { name: string; files: NotebookFile[]; open: (id: string) => Promise<OpenedMarkdown | null>;
+  limited?: boolean;
+  refresh?: (options: NotebookScanOptions, signal: AbortSignal) => Promise<{ files: NotebookFile[]; limited: boolean }>;
+  read?: (id: string) => Promise<string>;
+  mutate?: (command: NotebookMutation) => Promise<NotebookMutationResult[]>;
+  info?: (id: string) => Promise<{ size: number; sha256: string }>;
+};
 
 export type DocumentSnapshot = { markdown: string; dirty: boolean };
 export type SaveFormat = { label: string; extension: string; mime: string };
@@ -36,6 +44,15 @@ export interface EditorHost {
   resolveImage?: (source: string) => Promise<string | null>;
   /** Read export image bytes through the host, outside webview fetch/CORS. */
   readImage?: (source: string) => Promise<{ bytes: Uint8Array; mimeType?: string }>;
+  ink?: {
+    list: (docId: string) => Promise<InkRecord[]>;
+    save: (docId: string, record: InkRecord, fallback: { markdown: string; settings: ExportSettings }) => Promise<void>;
+    remove: (docId: string, id: string) => Promise<void>;
+  };
+  captureNativeInk?: (strokes: InkStroke[], session: string) => Promise<InkStroke[] | null>;
+  clearNativeInk?: (session: string) => Promise<void>;
+  handwriting?: { download: (language: 'fa' | 'en') => Promise<void>; recognize: (strokes: InkStroke[], language: 'fa' | 'en') => Promise<string[]> };
+  screenPrivacy?: { get: () => Promise<boolean>; set: (enabled: boolean) => Promise<void> };
   requestLlm?: LlmTransport;
   nativeFonts?: boolean;
   fontResource?: (url: string) => Promise<Uint8Array>;
@@ -57,6 +74,7 @@ export interface EditorHost {
   compositionChanged?: (composing: boolean) => void;
   subscribeDocument?: (listener: (snapshot: DocumentSnapshot) => void) => () => void;
   settingsChanged?: (settings: ExportSettings) => void;
+  restoreDocuments?: (documents: { markdown: string; settings: ExportSettings; ink?: InkRecord[] }[]) => Promise<void>;
   preserveDraft?: (draft: { markdown: string; settings: ExportSettings }) => Promise<void>;
   persistDraft?: (draft: { docId?: string; sourceName?: string; sourceId?: string; diskText?: string; markdown: string; settings: ExportSettings }) => void | Promise<void>;
   command?: (command: HostCommand) => void;

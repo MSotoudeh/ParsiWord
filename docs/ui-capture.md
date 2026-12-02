@@ -195,3 +195,6 @@ pnpm run ui:capture --width 320 --height 900 --theme light --theme-panel presets
 ```sh
 pnpm run ui:capture --width 393 --height 851 --llm-api true --output artifacts/llm-api-mobile.png
 ```
+
+گزینه‌های `--ink true`، `--workspace true` و `--text-tools true` به‌ترتیب
+پنجرهٔ قلم، پشتیبان و Regex را باز می‌کنند؛ هر بار تنها یکی را انتخاب کنید.

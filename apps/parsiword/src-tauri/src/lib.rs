@@ -17,6 +17,17 @@ pub fn run() {
         android_documents::save_android_document,
         android_documents::pick_android_notebook,
         android_documents::open_android_notebook_file,
+        android_documents::android_notebook_scan,
+        android_documents::android_notebook_cancel,
+        android_documents::android_notebook_mutate,
+        android_documents::android_notebook_info,
+        android_documents::android_notebook_read,
+        android_documents::android_capture_ink,
+        android_documents::android_download_ink_model,
+        android_documents::android_recognize_ink,
+        android_documents::android_screen_privacy,
+        android_documents::android_privacy_state,
+        android_documents::android_remove_ink,
     ]);
     #[cfg(not(target_os = "android"))]
     let builder = builder.invoke_handler(tauri::generate_handler![google_fonts::google_font_request, llm_api::llm_api_request, llm_api::llm_api_cancel]);

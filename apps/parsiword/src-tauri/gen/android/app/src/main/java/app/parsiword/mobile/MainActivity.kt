@@ -35,6 +35,7 @@ class MainActivity : TauriActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
+    if (getSharedPreferences("privacy-v1", MODE_PRIVATE).getBoolean("secure", false)) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     super.onCreate(savedInstanceState)
     if (savedInstanceState == null) receiveDocument(intent)
     if (Build.VERSION.SDK_INT >= 25) {

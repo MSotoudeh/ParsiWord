@@ -1,0 +1,34 @@
+{
+  "apk": "artifacts/android/ParsiWord-arm64-debug.apk",
+  "bytes": 109609584,
+  "sha256": "9ebdf8289306710d164aac8eb531f53d8cb5b0e4540fd5c779dab5623c9ea7e8",
+  "abis": [
+    "arm64-v8a"
+  ],
+  "nativeLibraries": [
+    "lib/arm64-v8a/libdigitalink.so",
+    "lib/arm64-v8a/libparsiword_lib.so"
+  ],
+  "frontend": "main-koNXXrmY.js",
+  "embeddedFrontendMatches": true,
+  "nativeCommandsAndDexVerified": true,
+  "signature": "v2 debug",
+  "deviceTested": false,
+  "date": "2026-12-02",
+  "unitTests": {
+    "files": 60,
+    "passed": 1371
+  },
+  "androidJvmTests": {
+    "passed": 6,
+    "deviceRuntimeTest": false
+  },
+  "chromium": {
+    "previousCombinedRun": 22,
+    "finalFeatureRun": 7,
+    "regexUndoAdditionalRun": 1,
+    "uniqueScenariosAcrossRuns": 24
+  },
+  "pwaOffline": "Persian and English under /ParsiWord/",
+  "review": "Independent read-only review; 11 findings addressed; device acceptance pending"
+}

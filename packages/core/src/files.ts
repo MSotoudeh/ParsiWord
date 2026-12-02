@@ -1,13 +1,14 @@
-import { editorHost, type SaveFormat } from './host';
+import { editorHost, type SaveFormat, type EditorHost } from './host';
 import { ParsiWordError, getErrorCode } from './errors';
 
-async function saveBytes(
+export async function saveBytes(
   bytes: Uint8Array,
   filename: string,
   format: SaveFormat,
+  host: EditorHost = editorHost(),
 ): Promise<boolean> {
   try {
-    const save = editorHost().saveBytes;
+    const save = host.saveBytes;
     if (save) return await save(bytes, filename, format);
     const url = URL.createObjectURL(
       new Blob([bytes.slice().buffer], { type: format.mime }),

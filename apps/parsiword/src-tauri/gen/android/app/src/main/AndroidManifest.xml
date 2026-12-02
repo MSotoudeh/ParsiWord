@@ -11,6 +11,9 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.parsiword"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
+        <activity android:name=".InkActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode"
+            android:label="${activityLabel}" />
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:launchMode="singleTask"

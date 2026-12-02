@@ -103,6 +103,11 @@ try {
     await send('Runtime.evaluate', { expression: `(() => { const button = [...document.querySelectorAll('button')].find(item => ['AI via API', 'هوش مصنوعی با API'].includes(item.textContent.trim())); if (!button) throw new Error('API dialog trigger not found'); button.click(); })()` });
     await delay(200);
   }
+  for (const [option, labels] of Object.entries({ ink: ['Insert ink sketch', 'درج طرح با قلم'], workspace: ['Backup and encryption', 'پشتیبان و رمزگذاری'], 'text-tools': ['Advanced replace', 'جایگزینی پیشرفته'] })) {
+    if (!args[option]) continue;
+    await send('Runtime.evaluate', { expression: `(() => { const labels = ${JSON.stringify(labels)}; const button = [...document.querySelectorAll('button')].find(item => labels.includes(item.textContent.trim())); if (!button) throw new Error('Requested dialog trigger not found'); button.click(); })()` });
+    await new Promise(resolve => setTimeout(resolve, 300));
+  }
   if (args['theme-panel']) {
     await send('Runtime.evaluate', { expression: "document.querySelector('.theme-open-button').click()" });
     await delay(200);
