@@ -1,6 +1,6 @@
 import { isTauri, invoke } from '@tauri-apps/api/core';
 import { DocumentLibrary } from './document-library';
-import { configureHost, editorHost, newDocumentId } from '@parsiword/core/host';
+import { configureHost, editorHost, newDocumentId, LlmError, type LlmHttpResponse } from '@parsiword/core/host';
 import { ParsiWordError } from '@parsiword/core/errors';
 import { openMarkdown, saveNativeBytes } from './files';
 import { loadDraft, persistDraft } from './drafts';
@@ -19,6 +19,15 @@ configureHost({
     openMarkdown: isAndroidHost() ? pickAndroidDocument : openMarkdown,
     ...(isAndroidHost() ? { subscribeIncomingFile: subscribeAndroidDocuments, openNotebook: pickAndroidNotebook } : {}),
     saveBytes: saveNativeBytes,
+    requestLlm: async (request, signal) => {
+      if (signal.aborted) throw new LlmError('cancelled');
+      const requestId = newDocumentId();
+      const abort = () => { void invoke('llm_api_cancel', { requestId }).catch(() => undefined); };
+      signal.addEventListener('abort', abort, { once: true });
+      try { return await invoke<LlmHttpResponse>('llm_api_request', { requestId, request }); }
+      catch (code) { throw new LlmError(code === 'LLM_TOO_LARGE' ? 'too-large' : code === 'LLM_CANCELLED' ? 'cancelled' : code === 'LLM_CONFIG' ? 'config' : 'network'); }
+      finally { signal.removeEventListener('abort', abort); }
+    },
     fontResource: async (url: string) => {
       try { return new Uint8Array(await invoke<ArrayBuffer>('google_font_request', { url })); }
       catch (cause) {

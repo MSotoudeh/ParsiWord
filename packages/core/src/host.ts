@@ -1,4 +1,5 @@
 import type { ExportSettings } from './document-model';
+import type { LlmTransport } from './llm-api';
 import type { AppearanceSettings } from './appearance';
 
 export type OpenedMarkdown = {
@@ -31,6 +32,7 @@ export interface EditorHost {
   resolveImage?: (source: string) => Promise<string | null>;
   /** Read export image bytes through the host, outside webview fetch/CORS. */
   readImage?: (source: string) => Promise<{ bytes: Uint8Array; mimeType?: string }>;
+  requestLlm?: LlmTransport;
   nativeFonts?: boolean;
   fontResource?: (url: string) => Promise<Uint8Array>;
   saveBytes?: (bytes: Uint8Array, filename: string, format: SaveFormat) => Promise<boolean>;

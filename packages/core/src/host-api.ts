@@ -9,3 +9,5 @@ export * from './document-validation';
 export * from './errors';
 export * from './markdown-link';
 export * from './appearance';
+
+export { LlmError, type LlmHttpResponse } from './llm-api';

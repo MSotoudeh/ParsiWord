@@ -4,7 +4,9 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { editorHost, newDocumentId, type DocumentComparison, type EditorHost, type DocumentViewMode, type OpenedMarkdown } from './host';
 import type { Editor } from '@tiptap/react';
 import { DraftShelf, readArchivedDrafts, writeArchivedDrafts, type ArchivedDraft } from './DraftShelf';
+import { LlmApiDialog } from './LlmApiDialog';
 import { ConnectorDialog } from './ConnectorDialog';
+import { proposedMarkdown, type AiEditSnapshot } from './ai-edit';
 import { LocalDocuments } from './LocalDocuments';
 import { NotebookDialog } from './NotebookDialog';
 import { InkPad } from './InkPad';
@@ -495,6 +497,24 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
   const onExportHtml = useCallback(() => { void convert('html'); }, [convert]);
   const onWrap = wrap;
 
+  const captureAi = (whole: boolean): AiEditSnapshot | null => {
+    const base = session.getSnapshot().markdown;
+    const identity = documentIdentity.current;
+    if (whole) return { identity, base, from: 0, to: base.length };
+    const field = editor.current;
+    if (!field || field.selectionStart === field.selectionEnd) return null;
+    return { identity, base, from: textareaToSourceOffset(base, field.selectionStart), to: textareaToSourceOffset(base, field.selectionEnd) };
+  };
+  const applyAi = (snapshot: AiEditSnapshot, replacement: string): boolean => {
+    const state = session.getSnapshot();
+    if (platform.readOnly || state.composing || reading || !richEditor || !richSource.current) return false;
+    const next = proposedMarkdown(snapshot, state.markdown, documentIdentity.current, replacement);
+    if (next === null) return false;
+    if (!replaceMarkdown(richEditor, richSource.current, state.markdown, next)) return false;
+    setRetainHistory(true);
+    return true;
+  };
+
   const documentHeading = <DocumentHeading instanceId={instanceId} hostControlled={platform.kind === 'vscode'} compact={embedded} direction={settings.direction} onDirectionChange={onDirectionChange} title={settings.title} busy={busy} canExport={!!markdown.trim()} onTitleChange={onTitleChange} onOpen={onOpen} onNew={onNew} onSettings={onSettings} onExport={onExport} onExportPdf={onExportPdf} onExportMarkdown={onExportMarkdown} onExportHtml={platform.kind === 'vscode' ? undefined : onExportHtml} />;
   const wordCount = markdown.trim() ? markdown.trim().split(/\s+/u).length : 0;
   const sampleLibrary = SampleLibraryLauncher && <Suspense fallback={null}><SampleLibraryLauncher
@@ -571,21 +591,8 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
                 selectEditingView('preview');
                 setReading(!reading);
               }}>{reading ? (locale === 'fa' ? 'ویرایش' : 'Edit') : (locale === 'fa' ? 'مطالعه' : 'Read')}</Button>}
-              {!oversized && <ConnectorDialog capture={whole => {
-                const base = session.getSnapshot().markdown;
-                const identity = documentIdentity.current;
-                if (whole) return { identity, base, from: 0, to: base.length };
-                const field = editor.current;
-                if (!field || field.selectionStart === field.selectionEnd) return null;
-                return { identity, base, from: textareaToSourceOffset(base, field.selectionStart), to: textareaToSourceOffset(base, field.selectionEnd) };
-              }} apply={(snapshot, replacement) => {
-                const state = session.getSnapshot();
-                if (state.composing || reading || state.markdown !== snapshot.base || documentIdentity.current !== snapshot.identity || !richEditor || !richSource.current) return false;
-                const next = snapshot.base.slice(0, snapshot.from) + replacement + snapshot.base.slice(snapshot.to);
-                if (!replaceMarkdown(richEditor, richSource.current, state.markdown, next)) return false;
-                setRetainHistory(true);
-                return true;
-              }} />}
+              {!oversized && !platform.readOnly && <LlmApiDialog capture={captureAi} apply={applyAi} transport={platform.requestLlm} />}
+              {!oversized && <ConnectorDialog capture={captureAi} apply={applyAi} />}
               {!platform.readOnly && !oversized && <InkPad capturePlacement={() => {
                 const base = session.getSnapshot().markdown;
                 let offset: number | undefined;

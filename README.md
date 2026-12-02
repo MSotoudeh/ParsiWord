@@ -153,6 +153,10 @@ For a complete Persian exam sheet, use the XeLaTeX/XePersian path with the bundl
 
 The live preview is an editing view rather than a simulation of Word pagination. Text inside an exported image is not editable Word text. See the [export guide](docs/pdf-export.md) for details.
 
+### Direct model API
+
+Use **AI via API** above the document to connect to OpenAI Responses, an OpenAI-compatible endpoint, or Claude Messages. Enter your own base URL, model ID and API key, preview the selected text, and review the suggestion before applying it. Keys remain in dialog memory and are cleared on close. Native builds use a cancellable Rust HTTP transport; web/PWA requests require the server to allow CORS. [Setup, limits and privacy](docs/llm-api.fa.md).
+
 ### AI writing guide
 
 The small AI prompt button in the website footer copies a guide describing the supported Markdown, math, diagrams, image paths, and export rules. Give it to an AI assistant when asking it to prepare a document for ParsiWord, then paste the result into the editor. It copies instructions in the interface language; it does not send your document to an AI service.
@@ -275,6 +279,7 @@ ParsiWord uses React, Tiptap/ProseMirror, remark, Tailwind CSS, shadcn/ui, Tauri
 | **کد** | رنگ‌آمیزی ۳۶ زبان در پیش‌نمایش و Word؛ متن کد در Word قابل‌ویرایش است. |
 | **ریاضی و نمودار** | فرمول LaTeX، ویرایش فرمول از پیش‌نمایش، نمودار Mermaid، شکل هندسی TikZ، نمودار PGFPlots و سند کامل فارسی با XeLaTeX/XePersian. |
 | **خروجی** | Word، PDF و Markdown، تنظیم مشترک نام و جهت و فونت و اندازه، کاغذ A4، فونت و تصویر جاسازی‌شده و تبدیل روی دستگاه. |
+| **اتصال مستقیم مدل** | از «هوش مصنوعی با API» به OpenAI، Claude یا سرور سازگار وصل شوید؛ متن ارسالی و اختلاف پاسخ پیش از اعمال نمایش داده می‌شوند. [راهنما](docs/llm-api.fa.md). |
 | **راهنمای AI** | دکمهٔ کوچک فوتر، پرامپت فارسی یا انگلیسیِ قابلیت‌ها و قواعد نوشتن سند را کپی می‌کند تا به دستیار AI بدهی. |
 | **متن‌های نمونه** | آیکن کوچک کتابخانه در فوتر، و در VS Code در نوار وضعیت ادیتور؛ ۱۶ نمونهٔ آماده با انتظارِ نوشته‌شده در خود متن، جست‌وجو و ذخیره/حذف نمونهٔ شخصی روی دستگاه. انتخاب نمونه یک تغییر مستقل قابل Undo/Redo است. با `VITE_SAMPLE_LIBRARY=false` هنگام ساخت، کل ماژول و متن‌های آماده از خروجی حذف می‌شوند. |
 | **VS Code** | سه نمای ویرایش، تاریخچه و ذخیرهٔ بومی، میان‌برهای رایج، مقایسهٔ Git برای منبع و خروجی رندرشده با حالت کنارهم و یکپارچه، هایلایت تغییرات، اسکرول هماهنگ و دسترسی به مقایسه‌گر خود VS Code. |

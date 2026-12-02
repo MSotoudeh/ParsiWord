@@ -99,6 +99,10 @@ try {
       if (attempt === 99) throw new Error('Sample library dialog did not open.');
     }
   }
+  if (args['llm-api']) {
+    await send('Runtime.evaluate', { expression: `(() => { const button = [...document.querySelectorAll('button')].find(item => ['AI via API', 'هوش مصنوعی با API'].includes(item.textContent.trim())); if (!button) throw new Error('API dialog trigger not found'); button.click(); })()` });
+    await delay(200);
+  }
   if (args['theme-panel']) {
     await send('Runtime.evaluate', { expression: "document.querySelector('.theme-open-button').click()" });
     await delay(200);

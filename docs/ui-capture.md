@@ -188,3 +188,10 @@ node scripts/profile-rich-input.mjs --label production-after --cpu 4 --repeat 1 
 pnpm run ui:capture --width 1366 --height 900 --theme dark --theme-panel syntax --output artifacts/theme-desktop-syntax.png
 pnpm run ui:capture --width 320 --height 900 --theme light --theme-panel presets --output artifacts/theme-mobile-presets.png
 ```
+
+برای بازبینی پنجرهٔ اتصال مستقیم مدل، `--llm-api true` را اضافه کنید. این
+گزینه فقط پنجره را باز می‌کند؛ کلیدی وارد و درخواستی ارسال نمی‌کند:
+
+```sh
+pnpm run ui:capture --width 393 --height 851 --llm-api true --output artifacts/llm-api-mobile.png
+```

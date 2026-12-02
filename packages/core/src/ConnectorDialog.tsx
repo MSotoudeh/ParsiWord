@@ -6,10 +6,10 @@ import { Input } from '@/components/ui/input';
 import { compareMarkdown, type DiffSide } from './markdown-diff';
 import { useLocale } from './locale';
 
-type Snapshot = { identity: symbol; base: string; from: number; to: number };
+import type { AiEditSnapshot } from './ai-edit';
 type Proposal = { id: string; text: string };
 
-function ProposalText({ text, side }: { text: string; side?: DiffSide }) {
+export function ProposalText({ text, side }: { text: string; side?: DiffSide }) {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   return <pre dir="auto" className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md border p-3 text-sm">
     {lines.map((line, index) => {
@@ -23,15 +23,15 @@ function ProposalText({ text, side }: { text: string; side?: DiffSide }) {
 }
 
 export function ConnectorDialog({ capture, apply }: {
-  capture: (whole: boolean) => Snapshot | null;
-  apply: (snapshot: Snapshot, replacement: string) => boolean;
+  capture: (whole: boolean) => AiEditSnapshot | null;
+  apply: (snapshot: AiEditSnapshot, replacement: string) => boolean;
 }) {
   const { locale, dir } = useLocale();
   const fa = locale === 'fa';
   const [endpoint, setEndpoint] = useState('');
   const [token, setToken] = useState('');
-  const [share, setShare] = useState<{ origin: string; id: string; snapshot: Snapshot } | null>(null);
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [share, setShare] = useState<{ origin: string; id: string; snapshot: AiEditSnapshot } | null>(null);
+  const [snapshot, setSnapshot] = useState<AiEditSnapshot | null>(null);
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [accepted, setAccepted] = useState<string[]>([]);
