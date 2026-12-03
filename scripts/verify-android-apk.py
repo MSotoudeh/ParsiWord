@@ -50,24 +50,30 @@ bundles = frontend_bundles(Path(__file__).resolve().parents[1] / 'dist')
 with zipfile.ZipFile(args.apk) as archive:
     assert archive.testzip() is None
     libraries = [p for p in archive.namelist() if p.endswith('.so')]
-    assert libraries == ['lib/arm64-v8a/libparsiword_lib.so'], libraries
-    entry = archive.getinfo(libraries[0])
-    assert entry.compress_type == zipfile.ZIP_DEFLATED
+    assert set(libraries) == {'lib/arm64-v8a/libparsiword_lib.so', 'lib/arm64-v8a/libdigitalink.so'}, libraries
+    native_checks = {}
+    for library in libraries:
+        entry = archive.getinfo(library)
+        assert entry.compress_type == zipfile.ZIP_DEFLATED
+        data = archive.read(entry)
+        assert data[:6] == b'\x7fELF\x02\x01'
+        assert struct.unpack_from('<H', data, 18)[0] == 183, 'ELF is not AArch64'
+        offset = struct.unpack_from('<Q', data, 32)[0]
+        size, count = struct.unpack_from('<HH', data, 54)
+        alignments = []
+        for i in range(count):
+            start = offset + i * size
+            if struct.unpack_from('<I', data, start)[0] != 1:
+                continue
+            file_offset, address, _, file_size, memory_size, alignment = struct.unpack_from('<6Q', data, start + 8)
+            assert alignment >= 16384 and (address - file_offset) % alignment == 0
+            assert file_size <= memory_size and file_offset + file_size <= len(data)
+            alignments.append(alignment)
+        assert alignments
+        native_checks[library] = alignments
+    entry = archive.getinfo('lib/arm64-v8a/libparsiword_lib.so')
     data = archive.read(entry)
-    assert data[:6] == b'\x7fELF\x02\x01'
-    assert struct.unpack_from('<H', data, 18)[0] == 183, 'ELF is not AArch64'
-    offset = struct.unpack_from('<Q', data, 32)[0]
-    size, count = struct.unpack_from('<HH', data, 54)
-    alignments = []
-    for i in range(count):
-        start = offset + i * size
-        if struct.unpack_from('<I', data, start)[0] != 1:
-            continue
-        file_offset, address, _, file_size, memory_size, alignment = struct.unpack_from('<6Q', data, start + 8)
-        assert alignment >= 16384 and (address - file_offset) % alignment == 0
-        assert file_size <= memory_size and file_offset + file_size <= len(data)
-        alignments.append(alignment)
-    assert alignments
+    alignments = native_checks[entry.filename]
     for bundle in bundles:
         assert bundle.encode() in data, f'Latest frontend bundle is missing: {bundle}'
     assert b'ParsiWordSymbols-Regular.ttf' in data, 'Bundled delimiter font is missing'
@@ -80,7 +86,7 @@ result = {
     'certificateSha256': fingerprint, 'architecture': 'arm64-v8a',
     'debuggable': False, 'testOnly': False, 'nativeExtraction': True,
     'nativeBytes': entry.file_size, 'nativeCompressedBytes': entry.compress_size,
-    'elfLoadAlignments': alignments, 'frontendBundles': bundles,
+    'elfLoadAlignments': alignments, 'nativeLibraryAlignments': native_checks, 'frontendBundles': bundles,
     'signatureVerified': True, 'zipCrcVerified': True,
     'deviceInstallation': 'pending',
 }
