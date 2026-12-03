@@ -1,0 +1,102 @@
+name: Publish approved ARM64 preview 9706051
+
+on:
+  push:
+    branches: [distribution/preview-9706051]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NDK_VERSION: '28.2.13676358'
+      CARGO_INCREMENTAL: '0'
+      APK_PATH: artifacts/android/ParsiWord-preview-arm64-ephemeral.apk
+      SIGNING_MODE: ephemeral
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 970605160b94e64c22ce3f8ce5a2062961e314b8
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/parsiword/src-tauri -> target
+          key: android-arm64-ndk28
+      - name: Prepare build
+        shell: bash
+        run: |
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "PARSIWORD_SIGNING_DIR=$RUNNER_TEMP/parsiword-one-run-signing" >> "$GITHUB_ENV"
+          chmod +x apps/parsiword/src-tauri/gen/android/gradlew
+          pnpm install --frozen-lockfile
+      - name: Build and verify ARM64 preview
+        run: pnpm run android:test-apk "$APK_PATH"
+      - name: Publish the approved experimental release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          test "$(gh api repos/$GH_REPO/commits/preview-9706051 --jq .sha)" = '970605160b94e64c22ce3f8ce5a2062961e314b8'
+          python3 - <<'PYCODE'
+          import os, json, hashlib
+          from pathlib import Path
+          apk = Path(os.environ['APK_PATH'])
+          report = json.loads(apk.with_suffix('.verification.json').read_text())
+          digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+          assert report['sha256'] == digest
+          assert report['signatureVerified'] is True
+          assert report['architecture'] == 'arm64-v8a'
+          assert report['debuggable'] is False
+          assert report['testOnly'] is False
+          apk.with_suffix('.apk.sha256').write_text(digest + '  ' + apk.name + '\n')
+          Path('release-notes.md').write_text("""# ParsiWord — Android ARM64 Preview
+
+          Application source: `970605160b94e64c22ce3f8ce5a2062961e314b8`.
+          Experimental Android 7+ ARM64 build; application ID: `app.parsiword.mobile.preview`.
+          This preview uses a one-run signing key. It cannot update a Preview signed with a different key.
+          It installs alongside the regular application. Device installation and launch remain untested.
+
+          Added: notebook file tools and content search, reviewed Regex, CSV/todo views,
+          persistent editable ink, native stylus canvas and optional on-device handwriting,
+          encrypted workspace backups and Android screen privacy. The full plan is still in progress.
+          Direct OpenAI/Claude API support from the preceding changes is included.
+
+          Download the APK under Assets. Check the SHA256 file and verification JSON.
+          """)
+          PYCODE
+          gh release upload preview-9706051 "$APK_PATH" "${APK_PATH%.apk}.verification.json" "$APK_PATH.sha256" --clobber
+          gh release edit preview-9706051 --draft=false --prerelease --latest=false --notes-file release-notes.md
+      - name: Remove one-run signing material
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PYCODE'
+          import os
+          from pathlib import Path
+          directory = Path(os.environ['RUNNER_TEMP']) / 'parsiword-one-run-signing'
+          for name in ['preview.keystore', 'preview-password']:
+              (directory / name).unlink(missing_ok=True)
+          if directory.exists():
+              directory.rmdir()
+          PYCODE
