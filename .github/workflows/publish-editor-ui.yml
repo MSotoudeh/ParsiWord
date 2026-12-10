@@ -1,0 +1,31 @@
+name: Publish verified local APKs
+on:
+  push:
+    branches: [distribution/editor-ui-c327bfd]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: MSotoudeh/ParsiWord
+    steps:
+      - name: Verify the two signed files and attach each to its source release
+        shell: bash
+        run: |
+          set -euo pipefail
+          fetch_apk() {
+            local file=$1 digest=$2
+            shift 2
+            for oid in "$@"; do
+              gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GH_REPO/git/blobs/$oid" >> "$file"
+            done
+            echo "$digest  $file" > "$file.sha256"
+            sha256sum --check "$file.sha256"
+          }
+          fetch_apk ParsiWord-arm64-debug.apk 9ebdf8289306710d164aac8eb531f53d8cb5b0e4540fd5c779dab5623c9ea7e8 15fc8700cf63b51340d421e9fce81d82ccf2e360 d42253361a1cb614dcaeaf7bc69b3a9f2374da9f b33823c2deb30592c4d585ab53647570675a6ead 7af2048ec8b4d3c6da7b61401d06ffe67a35a103 71b869781d13c7437694e5ecb1d0144ffcbf19e6 38f48f441c6b55d87ed9321d55f7b267cd85c769 d814cd667efdf1c15df1883cd1105d4febfdf928 d94d64ca957e395e633de1fded56b66c6eb77087 f53f707243205b406c3cd276d438fcfbef4781c3 cd8602fddd9c0a8276e9c2ae0cd225dbd1d646c6 17b8e822786dc43689e0f7b4f4748f6fbca4fad3 4721716291be6cbd946d4aa1c5415e185f3f2b5b e89f5fa1bcdc3a23dcc925df8e6ba5a9c6456ec1 71764f19415f6f04efa4e8e6c9003d467e4b36fc 33496b0975cacc72d006da8e4fcb3882ef1a6e13 ae67eeeba1fc596daeb91fa5704600518ac6a650 fb9182d3f0700ef39c0345ab8f71d5ea0742e420 f56f7f25727b998acd6a5063a0071af2665c25b8 e479ef76d81fec9937112956a4140d8343a5d025 55564d20de0f83f8195611bc512c74dd3d79d8f7 6ac418a83489c555ce155b1ed5dbd37c48ccb983
+          fetch_apk ParsiWord-editor-ui-arm64-debug.apk 84b3b0ee2409a4b61f5290ae600eb5ef6e9ddad0f5f32bfcbd191e8974cba4d5 deeec8186bc01ce2f90c0145368c70b0dc83356a f0a51fa877ccc1ae49f536c357410009371f8d9b 7612c5f69e2e4b6e8017b109767a985b908beba6 a18b9fcf0ae35c0795106330091aeb76a48c9eb5 6eb122b05cdbf119e21b2d42195b4f512afef590 e7addd0ade81941e3e4ccbee215585b211e28f8a 069446f9e55537425e45aad46846fd7ee718e8bc 69a056ced64fa87181736a20c996f10251c32e36 b8a34a4efb47141715f63003617f848bec56203f 690a6c1c6265240585386b51ca1adc9598479b0c 6b92a647c03459633314adbf16e3dc63cdb3ef72 d07dbdb1a716b34c3f5420fa2e3fdcf79a3f44ab 7779ef3b49b399597aae20a58ebf6e7d4c605ffe
+          gh release upload preview-9706051 ParsiWord-arm64-debug.apk ParsiWord-arm64-debug.apk.sha256
+          gh release create editor-ui-c327bfd --verify-tag --prerelease --title "ParsiWord · Markdown editor UI (ARM64 debug)" --notes "Android ARM64 test build with a compact Persian and English editor, grouped document tools and direct reading and pen controls. Source commit c327bfd." ParsiWord-editor-ui-arm64-debug.apk ParsiWord-editor-ui-arm64-debug.apk.sha256
