@@ -211,3 +211,15 @@ html[dir] .app-shell .intro h1 {
   .app-shell .document-heading { padding: .625rem; gap: .4rem; }
   .workspace-commands { padding-inline: .5rem; }
 }
+@media (max-width: 56.1875rem) {
+  .document-tools .open-document { min-height: 2.75rem; }
+}
+@media (max-width: 23.375rem) {
+  .document-export .document-export-button {
+    height: auto;
+    min-height: 2.75rem;
+    padding-inline: .5rem;
+    white-space: normal;
+    line-height: 1.25;
+  }
+}

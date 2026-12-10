@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import JSZip from 'jszip';
+import { MAX_TEXT_FILE_BYTES } from '../packages/core/src/text-file';
 import { readFile } from 'node:fs/promises';
 
 const source = '# عنوان فارسی\n\nمتن با  دو فاصله و **English**.\nنرم‌خط فارسی\n\nفرمول $E=mc^2$.\n\n```typescript\nconst message = "سلام"; // comment\n```\n';
@@ -40,7 +41,7 @@ test('persistent web preference follows system changes and preserves logical Mar
   await expect(page.locator('.markdown-source-editor')).toHaveCSS('background-color', 'rgb(23, 36, 31)');
   await expect(page.locator('.preview-pane')).toHaveCSS('background-color', 'rgb(23, 36, 31)');
   expect(await mathColor()).toBe(await documentColor());
-  await page.locator('input[type="file"]').setInputFiles({ name: 'oversize.md', mimeType: 'text/markdown', buffer: Buffer.alloc(500_001, 'a') });
+  await page.locator('input[type="file"]').setInputFiles({ name: 'oversize.md', mimeType: 'text/markdown', buffer: Buffer.alloc(MAX_TEXT_FILE_BYTES + 1, 'a') });
   await expect(page.locator('[data-sonner-toaster]')).toHaveAttribute('data-sonner-theme', 'dark');
   await expect(page.locator('[data-sonner-toast]')).toHaveCSS('background-color', 'rgb(29, 45, 37)');
   expect(await page.locator('.rich-document [data-scope="keyword"]').first().evaluate(element => getComputedStyle(element).color)).not.toBe(lightCode);
