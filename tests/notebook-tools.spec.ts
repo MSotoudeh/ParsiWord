@@ -1,3 +1,4 @@
+import { openDocumentTools } from './fixtures/document-tools';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
@@ -6,6 +7,7 @@ async function source(page: Page, text: string) {
 }
 test('previews regex in a worker and applies the reviewed replacement as one source edit', async ({ page }) => {
   await source(page, 'سلام 12\r\nHello 34');
+  await openDocumentTools(page);
   await page.getByRole('button', { name: 'Advanced replace', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Regex pattern').fill('(\\d+)');
@@ -21,6 +23,7 @@ test('previews regex in a worker and applies the reviewed replacement as one sou
 
 test('terminates an expensive regex while keeping the original document editable', async ({ page }) => {
   const text = 'a'.repeat(60) + '!'; await source(page, text);
+  await openDocumentTools(page);
   await page.getByRole('button', { name: 'Advanced replace', exact: true }).click();
   await page.getByLabel('Regex pattern').fill('(a+)+$');
   await page.getByRole('button', { name: 'Preview replacement' }).click();
@@ -32,6 +35,7 @@ test('terminates an expensive regex while keeping the original document editable
 
 test('round-trips an encrypted workspace as new copies after password verification', async ({ page }) => {
   await source(page, '# خصوصی\n\nExact source *kept*');
+  await openDocumentTools(page);
   await page.getByRole('button', { name: 'Backup and encryption' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Encrypt the exported file', { exact: true }).check();
@@ -53,6 +57,7 @@ test('round-trips an encrypted workspace as new copies after password verificati
   await expect(dialog.getByRole('status')).toContainText('Copies added');
   await page.keyboard.press('Escape');
   await expect(page.locator('.markdown-editor')).toHaveValue('# خصوصی\n\nExact source *kept*');
+  await openDocumentTools(page);
   await page.getByRole('button', { name: 'Documents on this device', exact: true }).click();
   // The current document is omitted; the imported independent copy remains.
   await expect(page.getByRole('dialog').getByRole('button', { name: 'Pin document' })).toHaveCount(1);
@@ -66,7 +71,9 @@ test('manages a real OPFS notebook with content search, collision review and con
     }
     return folder;
   } }));
-  await page.goto('/en/'); await page.getByRole('button', { name: 'Notebook folder' }).click();
+  await page.goto('/en/');
+  await openDocumentTools(page);
+  await page.getByRole('button', { name: 'Notebook folder' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Choose a folder' }).click();
   await dialog.getByLabel('Find file contents').fill('سلام');
@@ -149,7 +156,9 @@ test('retries the reviewed batch paths and invalidates replacement consent when 
     }
     return root;
   } }));
-  await page.goto('/en/'); await page.getByRole('button', { name: 'Notebook folder' }).click();
+  await page.goto('/en/');
+  await openDocumentTools(page);
+  await page.getByRole('button', { name: 'Notebook folder' }).click();
   const dialog = page.getByRole('dialog'); await dialog.getByRole('button', { name: 'Choose a folder' }).click();
   await dialog.getByText('Manage files', { exact: true }).click();
   await dialog.getByLabel('File operation').click(); await page.getByRole('option', { name: 'Copy', exact: true }).click();

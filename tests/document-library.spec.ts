@@ -1,3 +1,4 @@
+import { openDocumentTools } from './fixtures/document-tools';
 import { expect, test } from '@playwright/test';
 
 test('keeps same-title drafts and an empty note across reload and local reopening', async ({ page }) => {
@@ -11,6 +12,7 @@ test('keeps same-title drafts and an empty note across reload and local reopenin
   await expect(source).toHaveValue('');
   await page.reload();
   await expect(source).toHaveValue('');
+  await openDocumentTools(page);
   await page.getByRole('button', { name: 'Documents on this device', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('button', { name: /New note/ })).toHaveCount(1);

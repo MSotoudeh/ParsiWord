@@ -25,6 +25,8 @@ for (const [name, width, height] of [['desktop', 1100, 800], ['mobile', 393, 851
     } else {
       await expect(page.locator('.preview-pane')).toBeHidden();
       await expect(page.locator('[data-mobile-view="edit"]')).toHaveAttribute('aria-checked', 'true');
+      const sourceBox = (await editor.boundingBox())!;
+      expect(sourceBox.y + 80).toBeLessThan(height);
       const switchBox = (await page.locator('.mobile-view-switch').boundingBox())!;
       expect(switchBox.y + switchBox.height).toBeLessThanOrEqual(edit.y + 2);
       for (const button of await page.locator('.mobile-view-switch button').all()) {

@@ -1,3 +1,4 @@
+import { openDocumentTools } from './fixtures/document-tools';
 import { expect, test } from '@playwright/test';
 
 test('reads and saves the same file, preserves encoding, and detects external edits', async ({ page }) => {
@@ -18,6 +19,7 @@ test('reads and saves the same file, preserves encoding, and detects external ed
     });
   });
   await page.goto('/en/');
+  await openDocumentTools(page);
   await page.getByRole('button', { name: 'Open for in-place editing' }).click();
   await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
   await expect(page.locator('.rich-document')).toHaveAttribute('contenteditable', 'false');
@@ -71,6 +73,7 @@ test('shares only the selected source and applies a reviewed connector proposal'
   const source = page.locator('.markdown-editor');
   await source.fill('Private\n\nShare this\n\nPrivate again');
   await source.evaluate((node: HTMLTextAreaElement) => node.setSelectionRange(9, 19));
+  await openDocumentTools(page);
   await page.getByRole('button', { name: 'Connect ChatGPT and Claude' }).click();
   await page.getByRole('textbox', { name: 'MCP server URL' }).fill('https://connect.example/mcp');
   await page.getByLabel('Device token').fill('test-device-token');
@@ -132,6 +135,7 @@ test('opens a Markdown file from a selected notebook directory', async ({ page }
     }) });
   });
   await page.goto('/en/');
+  await openDocumentTools(page);
   await page.getByRole('button', { name: 'Notebook folder' }).click();
   await page.getByRole('button', { name: 'Choose a folder' }).click();
   await page.getByRole('textbox', { name: 'Find a file by name' }).fill('كتاب');

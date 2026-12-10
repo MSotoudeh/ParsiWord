@@ -42,7 +42,7 @@ import type { RichSourceDocument } from './rich-source';
 import { errorMessage, errorMessages } from './errors';
 import defaultDocument from './default-document.md?raw';
 
-import { BookOpen, CheckCheck, Code2, ShieldCheck } from 'lucide-react';
+import { BookOpen, CheckCheck, ChevronDown, Code2, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { exportPreparedWord, safeFilename } from './adapters/word';
 import { markdownContext } from './markdown';
 import { defaultSettings, type ExportSettings } from './document-model';
@@ -657,13 +657,19 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
         <div className="workspace">
           <section className="document-panel" aria-label={t("ویرایش سند")}>
             {controlsTarget ? createPortal(documentHeading, controlsTarget) : documentHeading}
-            {!embedded && platform.kind !== 'vscode' && <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+            {!embedded && platform.kind !== 'vscode' && <div className="workspace-commands">
+              <details className="document-utilities">
+                <summary><SlidersHorizontal aria-hidden="true" />{locale === 'fa' ? 'ابزارهای سند' : 'Document tools'}<ChevronDown aria-hidden="true" /></summary>
+                <div className="utility-grid">
+                  <section><h2>{locale === 'fa' ? 'متن و نمایش' : 'Text and display'}</h2>
               {!platform.readOnly && !reading && !oversized && <TextTools capture={() => ({ text: session.getSnapshot().markdown, identity: documentIdentity.current })} apply={(base, next) => {
                 if (documentIdentity.current !== base.identity || session.getSnapshot().markdown !== base.text || session.getSnapshot().composing || !richEditor || !richSource.current) return false;
                 if (!replaceMarkdown(richEditor, richSource.current, base.text, next)) return false;
                 setRetainHistory(true); return true;
               }} />}
               <Select value={format} onValueChange={value => { setFormat(value as TextFormat); try { localStorage.setItem(`parsiword-format:${docId}`, value); } catch { /* Apply for this session. */ } }}><SelectTrigger className="w-auto min-w-32" aria-label={locale === 'fa' ? 'نمایش به‌صورت' : 'View as'}><SelectValue /></SelectTrigger><SelectContent>{textFormats.map(item => <SelectItem key={item} value={item}>{item === 'todo' ? 'todo.txt' : item}</SelectItem>)}</SelectContent></Select>
+                  </section>
+                  <section><h2>{locale === 'fa' ? 'فایل‌ها و پشتیبان' : 'Files and backups'}</h2>
               <WorkspaceTransfer host={platform} current={() => ({ ...session.snapshot(), docId: activeDocId.current })} />
               {platform.listFileRecoveries && platform.openFileRecovery && <FileRecoveries list={platform.listFileRecoveries} openFile={platform.openFileRecovery} onOpen={file => openDocument(file, false)} />}
               {platform.localDocuments && <LocalDocuments favorite={platform.setDocumentFavorite} currentDocId={docId} list={platform.localDocuments} onOpen={file => openDocument(file, false)} />}
@@ -671,14 +677,19 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
                 onRemove={draft => storeArchive(archive.current.filter(item => item.id !== draft.id))} />}
               {platform.openNotebook && <NotebookDialog pick={platform.openNotebook} onOpen={file => openDocument(file, true)} />}
               {platform.openEditableFile && <Button variant="outline" size="sm" onClick={() => { void importFile(true); }}>{locale === 'fa' ? 'بازکردن برای ذخیرهٔ درجا' : 'Open for in-place editing'}</Button>}
+                  </section>
+                  <section><h2>{locale === 'fa' ? 'دستیارهای نوشتن' : 'Writing assistants'}</h2>
+              {!oversized && !platform.readOnly && <LlmApiDialog capture={captureAi} apply={applyAi} transport={platform.requestLlm} />}
+              {!oversized && <ConnectorDialog capture={captureAi} apply={applyAi} />}
+                  </section>
+                </div>
+              </details>
               {!oversized && <Button variant={reading ? 'default' : 'outline'} size="sm" onClick={() => {
                 if (session.getSnapshot().composing) return;
                 setSearch(null);
                 selectEditingView('preview');
                 setReading(!reading);
-              }}>{reading ? (locale === 'fa' ? 'ویرایش' : 'Edit') : (locale === 'fa' ? 'مطالعه' : 'Read')}</Button>}
-              {!oversized && !platform.readOnly && <LlmApiDialog capture={captureAi} apply={applyAi} transport={platform.requestLlm} />}
-              {!oversized && <ConnectorDialog capture={captureAi} apply={applyAi} />}
+              }}><BookOpen aria-hidden="true" />{reading ? (locale === 'fa' ? 'ویرایش' : 'Edit') : (locale === 'fa' ? 'مطالعه' : 'Read')}</Button>}
               {platform.screenPrivacy && <ScreenPrivacy service={platform.screenPrivacy} />}
               {!platform.readOnly && !oversized && <InkPad key={docId} docId={docId} context={() => session.snapshot()} store={platform.ink} nativeCapture={platform.captureNativeInk} clearNative={platform.clearNativeInk} handwriting={platform.handwriting} onInsertText={(text, placement, nearby) => {
                 const current = session.getSnapshot();
@@ -745,7 +756,7 @@ function App({ host, mode, embedded = false, instanceId, controlsTarget, display
               }} />}
               {reading && !oversized && <ReaderAppearanceControl appearance={readingAppearance} onChange={setReadingAppearance} />}
               {reading && !oversized && <Button ref={findInReading} variant="ghost" size="sm" onClick={() => setSearch({ action: 'find', rich: true, sequence: (search?.sequence ?? 0) + 1 })}>{locale === 'fa' ? 'جست‌وجو' : 'Find'}</Button>}
-              {sourceFile && <div className="flex min-w-0 flex-wrap items-center gap-2">
+              {sourceFile && <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
                 <bdi className="max-w-full break-all text-sm">{sourceFile.sourceName}</bdi>
                 {sourceFile.sourceId && !sourceFile.saveOriginal && platform.reconnectSource && <Button size="sm" variant="outline" disabled={sourceBusy} onClick={() => { void inspectSource(true); }}>{locale === 'fa' ? 'اتصال دوباره به اصل' : 'Reconnect original'}</Button>}
                 {sourceFile.readOriginal && <Button size="sm" variant="outline" disabled={sourceBusy || diskState === 'saving'} onClick={() => { void inspectSource(); }}>{locale === 'fa' ? 'بررسی نسخهٔ فایل' : 'Review file version'}</Button>}

@@ -1,7 +1,9 @@
+import { openDocumentTools } from './fixtures/document-tools';
 import { expect, test, type Page } from '@playwright/test';
 
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'POST, OPTIONS', 'access-control-allow-headers': 'authorization,content-type,x-api-key,anthropic-version,anthropic-dangerous-direct-browser-access' };
 async function openApi(page: Page, provider = 'OpenAI Responses') {
+  await openDocumentTools(page);
   await page.getByRole('button', { name: 'AI via API', exact: true }).click();
   if (provider !== 'OpenAI Responses') {
     await page.getByRole('combobox', { name: 'API type' }).click();
@@ -40,6 +42,7 @@ for (const provider of ['OpenAI Responses', 'OpenAI-compatible', 'Claude Message
     await page.getByRole('button', { name: 'Apply suggestion' }).click();
     await page.keyboard.press('Escape');
     await expect(source).toHaveValue('Private beginning\n\nFormal section\n\nPrivate ending');
+    await openDocumentTools(page);
     await page.getByRole('button', { name: 'AI via API', exact: true }).click();
     await expect(page.getByRole('textbox', { name: 'API key', exact: true })).toHaveValue('');
     expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('test-key-only-in-memory');

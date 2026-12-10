@@ -23,17 +23,17 @@ export const BrandHeader = memo(function BrandHeader({ theme }: { theme: Display
   const { t, dir, locale, setLocale } = useLocale();
   const nextLanguage = locale === 'fa' ? 'en' : 'fa';
   return (<header className="app-header">
-        <a className="brand" href="#" onClick={e => e.preventDefault()} aria-label={t("پارسی‌ورد")}>
+        <div className="brand">
           <span className="brand-mark"><FileText size="1.4375rem" strokeWidth={1.8} /><span /></span>
           <span className="brand-name">{t("پارسی‌ورد")}<span>PARSIWORD</span></span>
-        </a>
+        </div>
         <div className="header-controls">
         {!theme.isHostControlled && <ToggleGroup type="single" variant="outline" spacing={1} dir={dir} value={theme.preference}
           onValueChange={value => { if (isThemePreference(value)) theme.setPreference(value); }}
           aria-label={t('ظاهر برنامه')} className="theme-choices">
-          <ToggleGroupItem value="light" className="theme-choice"><Sun aria-hidden="true" data-icon="inline-start" />{t('روشن')}</ToggleGroupItem>
-          <ToggleGroupItem value="dark" className="theme-choice"><Moon aria-hidden="true" data-icon="inline-start" />{t('تیره')}</ToggleGroupItem>
-          <ToggleGroupItem value="system" className="theme-choice" aria-label={t('همگام با سیستم')} title={t('همگام با سیستم')}><Monitor aria-hidden="true" data-icon="inline-start" />{t('سیستم')}</ToggleGroupItem>
+          <ToggleGroupItem value="light" className="theme-choice"><Sun aria-hidden="true" data-icon="inline-start" /><span className="theme-label">{t('روشن')}</span></ToggleGroupItem>
+          <ToggleGroupItem value="dark" className="theme-choice"><Moon aria-hidden="true" data-icon="inline-start" /><span className="theme-label">{t('تیره')}</span></ToggleGroupItem>
+          <ToggleGroupItem value="system" className="theme-choice" aria-label={t('همگام با سیستم')} title={t('همگام با سیستم')}><Monitor aria-hidden="true" data-icon="inline-start" /><span className="theme-label">{t('سیستم')}</span></ToggleGroupItem>
         </ToggleGroup>}
         <nav className="language-switch" aria-label={t('زبان رابط')}>
           <Button asChild variant="outline">
@@ -48,25 +48,16 @@ export const BrandHeader = memo(function BrandHeader({ theme }: { theme: Display
 });
 
 export const IntroControls = memo(function IntroControls({ direction, onDirectionChange }: { direction: ExportSettings['direction']; onDirectionChange: (direction: ExportSettings['direction']) => void }) {
-  const { t, dir } = useLocale();
+  const { t, dir, locale } = useLocale();
   const dirLabel = { rtl: t("راست‌به‌چپ"), auto: t("جهت خودکار"), ltr: t("چپ‌به‌راست") }[direction];
   return (<section className="intro">
         <div className="intro-copy">
-          <h1><span>{t('Markdown راست‌به‌چپ را')}</span>{' '}<span>{t('ببین و ویرایش کن.')}</span></h1>
+          <h1>{locale === 'fa' ? 'ویرایشگر Markdown' : 'Markdown editor'}</h1>
           <div className="intro-controls">
             <ToggleGroup type="single" variant="outline" dir={dir} value={direction} onValueChange={value => { if (value) onDirectionChange(value as ExportSettings['direction']); }} aria-label={t("جهت متن")} title={dirLabel} className="w-full max-w-sm gap-1">
               <ToggleGroupItem value="rtl" className="h-10 min-w-0 flex-1 px-2">{t("راست‌به‌چپ")}</ToggleGroupItem><ToggleGroupItem value="auto" className="h-10 min-w-0 flex-1 px-2">{t("جهت خودکار")}</ToggleGroupItem><ToggleGroupItem value="ltr" className="h-10 min-w-0 flex-1 px-2">{t("چپ‌به‌راست")}</ToggleGroupItem>
             </ToggleGroup>
           </div>
-          <p className="intro-description">{t('پیش‌نمایش قابل ویرایش برای متن فارسی، عربی و ترکیبی؛ با خروجی Word و PDF.')}</p>
-        </div>
-        <div className="intro-art" aria-hidden="true">
-          <div className="intro-decoration">
-            <FileText size="6.5rem" strokeWidth={1} />
-            <span className="decoration-check"><Check size="1.5rem" strokeWidth={2.5} /></span>
-            <span className="decoration-brackets">( )</span>
-          </div>
-          <span className="decoration-spark" />
         </div>
         </section>);
 });
@@ -84,13 +75,13 @@ export const DocumentHeading = memo(function DocumentHeading({ instanceId, hostC
               </ToggleGroup>}
               {!hostControlled && <><div className="document-name"><span className="file-icon"><FileText size="1.1875rem" /></span><FieldGroup className="gap-1"><Field className="gap-1"><FieldLabel htmlFor={titleId} className="sr-only">{t("نام سند")}</FieldLabel><Input id={titleId} value={title} onChange={e => onTitleChange(e.target.value)} maxLength={90} placeholder={t("نام سند")} /><span className="text-muted-foreground text-xs">{t("پیش‌نویس شخصی")}</span></Field></FieldGroup></div>
               <div className="document-tools">
-                <div className="document-actions"><Button variant="ghost" size="icon-lg" className="document-icon-control" title={t("باز کردن فایل")} aria-label={t("باز کردن فایل")} onClick={onOpen}><FolderOpen data-icon="inline-start" /></Button></div>
+                <div className="document-actions"><Button variant="default" size="lg" className="open-document" title={t("باز کردن فایل")} aria-label={t("باز کردن فایل")} onClick={onOpen}><FolderOpen data-icon="inline-start" />{locale === "fa" ? "باز کردن" : "Open"}</Button></div>
                 <Button variant="ghost" size="icon-lg" className="document-icon-control" title={t("یادداشت تازه")} aria-label={t("یادداشت تازه")} onClick={onNew}><FilePlus2 data-icon="inline-start" /></Button>
               </div></>}
               <div className={hostControlled ? 'flex items-center gap-1' : 'document-export'}>
                 <ThemeControl compact={compact} />
                 <Button variant="outline" size={compact ? 'icon-xs' : 'icon'} className={cn(!compact && 'document-icon-control')} aria-label={t("تنظیمات خروجی")} title={t("تنظیمات خروجی")} onClick={onSettings}><Settings2 data-icon="inline-start" /></Button>
-                <Button variant={compact ? 'outline' : 'default'} size={compact ? 'xs' : 'lg'} className={cn('document-export-button min-w-0', !hostControlled && 'flex-1')} aria-label={compact ? t('ذخیرهٔ فایل Word') : undefined} title={compact ? t('ذخیرهٔ فایل Word') : undefined} onClick={onExport} disabled={busy || !canExport}>{busy ? <Spinner aria-label={t("در حال ساخت سند")} data-icon="inline-start" /> : !compact && <ArrowDownToLine data-icon="inline-start" />}<span>{compact ? 'Word' : busy ? t("در حال ساخت سند…") : t("ذخیرهٔ فایل Word")}</span></Button>
+                <Button variant="outline" size={compact ? 'xs' : 'lg'} className={cn('document-export-button min-w-0', !hostControlled && 'flex-1')} aria-label={compact ? t('ذخیرهٔ فایل Word') : undefined} title={compact ? t('ذخیرهٔ فایل Word') : undefined} onClick={onExport} disabled={busy || !canExport}>{busy ? <Spinner aria-label={t("در حال ساخت سند")} data-icon="inline-start" /> : !compact && <ArrowDownToLine data-icon="inline-start" />}<span>{compact ? 'Word' : busy ? t("در حال ساخت سند…") : t("ذخیرهٔ فایل Word")}</span></Button>
                 {compact && <Button variant="outline" size="xs" aria-label={t('ذخیرهٔ فایل PDF')} title={t('ذخیرهٔ فایل PDF')} onClick={onExportPdf} disabled={busy || !canExport}>PDF</Button>}
                 <DropdownMenu dir={dir}>
                   <DropdownMenuTrigger asChild><Button variant="outline" size={compact ? 'icon-xs' : 'icon'} className={cn(!compact && 'document-icon-control')} aria-label={t("قالب‌های دیگر خروجی")} title={t("قالب‌های دیگر خروجی")} disabled={busy}><Files data-icon="inline-start" /></Button></DropdownMenuTrigger>

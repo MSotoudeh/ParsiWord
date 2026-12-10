@@ -140,3 +140,74 @@ html[dir="ltr"] .brand-name {
     font-size: 1.875rem;
   }
 }
+
+/* Keep the document in view even with the native file and pen actions available. */
+.app-shell .intro {
+  display: block;
+  padding: 1rem 0;
+}
+.app-shell .intro-copy { max-width: none; }
+html[dir] .app-shell .intro h1 {
+  margin: 0 0 .45rem;
+  font-size: 1.15rem;
+  line-height: 1.5;
+  letter-spacing: normal;
+}
+.app-shell .intro-controls { margin: 0; max-width: 22rem; }
+.app-shell .app-header { min-height: 3.5rem; height: auto; padding-block: .4rem; }
+.workspace-commands {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .375rem;
+  padding: .5rem .875rem;
+}
+.document-utilities { min-width: 0; }
+.document-utilities[open] { width: 100%; }
+.document-utilities summary {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 2.75rem;
+  padding-inline: .75rem;
+  cursor: pointer;
+  font-size: .85rem;
+  font-weight: 600;
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: .65rem;
+}
+.document-utilities summary::-webkit-details-marker { display: none; }
+.document-utilities summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.document-utilities summary svg { width: 1rem; height: 1rem; }
+.document-utilities[open] summary svg:last-child { transform: rotate(180deg); }
+.utility-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: .75rem;
+  padding-block: .75rem;
+}
+.utility-grid section {
+  display: flex;
+  align-content: start;
+  flex-wrap: wrap;
+  gap: .35rem;
+  padding: .75rem;
+  background: var(--muted);
+  border-radius: .75rem;
+}
+.utility-grid h2 { width: 100%; font-size: .85rem; font-weight: 650; margin-bottom: .35rem; }
+.workspace-commands :is(button, [role=combobox]) { min-height: 2.75rem; }
+@media (max-width: 43.75rem) {
+  .app-shell { padding-inline: .5rem; }
+  .app-shell .app-header { display: flex; flex-wrap: wrap; gap: .25rem; }
+  .app-header .header-controls { display: flex; align-items: center; gap: .25rem; }
+  .app-header .theme-choices { width: auto; }
+  .app-header .theme-choice { min-width: 2.75rem; min-height: 2.75rem; padding: 0; }
+  .app-header .theme-label { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .app-shell .brand-name > span { display: none; }
+  .app-shell .brand { gap: .35rem; }
+  .app-shell .brand-mark { width: 2rem; height: 2rem; }
+  .app-shell .document-heading { padding: .625rem; gap: .4rem; }
+  .workspace-commands { padding-inline: .5rem; }
+}
